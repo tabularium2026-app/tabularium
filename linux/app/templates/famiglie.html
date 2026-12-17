@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block corpo %}
+<h1>Famiglie di documenti</h1>
+<p class="meta">Una famiglia raggruppa documenti dello stesso tipo e può avere campi propri, per esempio una polizza con scadenza e numero.</p>
+
+<form method="post" action="/famiglie" style="max-width:520px">
+  <label class="campo">Nome della famiglia<input id="f-nome" name="nome" required placeholder="Assicurazioni"></label>
+  <label class="campo">Campi, uno per riga: nome e tipo (testo, numero o data)
+    <textarea id="f-campi" name="campi" placeholder="Compagnia:testo&#10;Numero polizza:testo&#10;Scadenza:data&#10;Premio annuo:numero"></textarea>
+  </label>
+  <button class="btn" type="submit">Salva famiglia</button>
+  <p class="meta">Per cambiare i campi di una famiglia esistente premi «Modifica» e salva di nuovo: i valori già inseriti restano.</p>
+</form>
+
+<h2>Famiglie esistenti</h2>
+{% if famiglie %}
+<table class="tab">
+  <thead><tr><th>Famiglia</th><th>Campi</th><th>Documenti</th><th></th></tr></thead>
+  <tbody>
+  {% for f in famiglie %}
+    {% set tipi = {'text': 'testo', 'number': 'numero', 'date': 'data'} %}
+    <tr>
+      <td><a href="/?famiglia={{ f.id }}">{{ f.name }}</a></td>
+      <td>{% for k in f.fields %}{{ k.label }}{{ ', ' if not loop.last }}{% else %}-{% endfor %}</td>
+      <td>{{ f.n }}</td>
+      <td>
+        <button type="button" class="btn vuoto piccolo" data-modifica data-nome="{{ f.name }}"
+          data-campi="{% for k in f.fields %}{{ k.label }}:{{ tipi[k.type] }}&#10;{% endfor %}">Modifica</button>
+        <form method="post" action="/famiglie/{{ f.id }}/delete" style="display:inline"
+              onsubmit="return confirm('Eliminare la famiglia? I documenti non vengono cancellati.');">
+          <button class="btn pericolo piccolo" type="submit">Elimina</button>
+        </form>
+      </td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}
+  <p class="meta">Non hai ancora creato famiglie. Puoi cominciare con Identità, Casa, Veicoli, Assicurazioni.</p>
+{% endif %}
+{% endblock %}

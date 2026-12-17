@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}Il mio account - Tabularium{% endblock %}
+{% block corpo %}
+<h1>Il mio account</h1>
+<p class="meta">Accesso come <strong>{{ utente.username }}</strong> · ruolo: <strong>{{ nomi_ruolo[utente.role] }}</strong></p>
+<form method="post" class="riquadro">
+  <h2>I miei dati</h2>
+  <label>Nome da mostrare <input type="text" name="nome" value="{{ utente.display_name }}"></label>
+  <label>Indirizzo e-mail (comparirà come risposta nei messaggi che invii)
+    <input type="email" name="email" value="{{ utente.email }}"></label>
+  <h2>Cambiare la password</h2>
+  <p class="meta">Lascia vuoto se non vuoi cambiarla. La nuova password deve avere almeno 8 caratteri.</p>
+  <label>Password attuale <input type="password" name="vecchia" autocomplete="current-password"></label>
+  <label>Nuova password <input type="password" name="nuova" autocomplete="new-password"></label>
+  <button class="btn" type="submit">Salva</button>
+</form>
+<section class="riquadro">
+  <h2>Informazioni</h2>
+  <p class="meta">Tabularium v{{ versione }} · {{ piattaforma }} è software libero (licenza AGPL-3.0).
+    <a href="/licenza">Licenza, codice sorgente e privacy</a>{% if dona_url %} · <a href="{{ dona_url }}" target="_blank" rel="noopener">Sostieni il progetto</a>{% endif %}</p>
+</section>
+{% endblock %}

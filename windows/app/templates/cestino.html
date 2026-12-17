@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block title %}Cestino - Tabularium{% endblock %}
+{% block corpo %}
+<h1>Cestino</h1>
+<p class="meta">I documenti eliminati restano qui finché un amministratore non li elimina per sempre. Si possono ripristinare in qualsiasi momento.</p>
+{% if docs %}
+<table class="tab">
+  <thead><tr><th>Documento</th><th>Famiglia</th><th>Eliminato</th><th></th></tr></thead>
+  <tbody>
+  {% for d in docs %}
+  <tr>
+    <td><a href="/doc/{{ d.id }}">{{ d.title }}</a>{% if d.n_vers %} <span class="meta">({{ d.n_vers }} versioni precedenti)</span>{% endif %}</td>
+    <td>{{ d.famiglia or '-' }}</td>
+    <td>{{ d.deleted_at.strftime('%d/%m/%Y') }}{% if d.deleted_by %} · {{ d.deleted_by }}{% endif %}</td>
+    <td class="azioni">
+      <form method="post" action="/cestino/{{ d.id }}/ripristina"><button class="btn piccolo" type="submit">Ripristina</button></form>
+      {% if e_admin %}
+      <form method="post" action="/doc/{{ d.id }}/purge" onsubmit="return confirm('Eliminare per sempre «{{ d.title|replace("'", "") }}» con tutte le sue versioni? Non si potrà recuperare.');"><button class="btn pericolo piccolo" type="submit">Elimina per sempre</button></form>
+      {% endif %}
+    </td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% if e_admin %}
+<form method="post" action="/cestino/svuota" onsubmit="return confirm('Eliminare per sempre tutti i documenti del cestino? Non si potranno recuperare.');">
+  <button class="btn pericolo" type="submit">Svuota il cestino</button>
+</form>
+{% endif %}
+{% else %}
+<p class="vuoto-msg">Il cestino è vuoto.</p>
+{% endif %}
+{% endblock %}

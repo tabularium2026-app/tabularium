@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="112" fill="#1f6b65"/>
+  <!-- tabula: due tavolette (dittico) -->
+  <rect x="62" y="118" width="178" height="276" rx="22" fill="#9a6f22"/>
+  <rect x="272" y="118" width="178" height="276" rx="22" fill="#9a6f22"/>
+  <rect x="80" y="136" width="142" height="240" rx="12" fill="#f4efe3"/>
+  <rect x="290" y="136" width="142" height="240" rx="12" fill="#f4efe3"/>
+  <g fill="#1f6b65">
+    <rect x="98" y="168" width="106" height="12" rx="6"/><rect x="98" y="200" width="106" height="12" rx="6"/>
+    <rect x="98" y="232" width="106" height="12" rx="6"/><rect x="98" y="264" width="70" height="12" rx="6"/>
+    <rect x="308" y="168" width="106" height="12" rx="6"/><rect x="308" y="200" width="106" height="12" rx="6"/>
+    <rect x="308" y="232" width="106" height="12" rx="6"/><rect x="308" y="264" width="70" height="12" rx="6"/>
+  </g>
+  <!-- cerniera e segnalibro -->
+  <rect x="238" y="170" width="36" height="22" rx="8" fill="#e6c27a"/>
+  <rect x="238" y="320" width="36" height="22" rx="8" fill="#e6c27a"/>
+  <path d="M320 376h46v92l-23-18-23 18Z" fill="#c8963c"/>
+</svg>

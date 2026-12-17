@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block title %}Non consentito - Tabularium{% endblock %}
+{% block corpo %}
+<div class="vuoto-msg">
+  <h1>Questa azione non è consentita</h1>
+  <p>Il tuo ruolo ({{ nomi_ruolo[utente.role] if utente else '' }}) non permette di aprire questa pagina o di fare questa operazione. Se ti serve, chiedi a un amministratore.</p>
+  <p><a class="btn" href="/">Torna ai documenti</a></p>
+</div>
+{% endblock %}

@@ -1,0 +1,58 @@
+TABULARIUM 3.0 - WINDOWS
+========================
+L'archivio dei documenti di casa, per Windows 10/11.
+
+PREREQUISITI
+  - Windows 10 (versione 1809 o successiva) o Windows 11, a 64 bit, con winget (App Installer) presente
+  - un account con diritti di amministratore
+  - almeno 4 GB di RAM (8 consigliati) e 3 GB liberi su C:, piu' lo spazio per i documenti
+  - internet durante l'installazione (e dopo, per avvisi sul telefono ed e-mail)
+  - un PC che resti acceso, con la sospensione disattivata
+  - telefoni collegati allo stesso wifi del PC
+
+INSTALLARE (una volta sola)
+  1. Estrai questo zip in una cartella (tasto destro > Estrai tutto).
+  2. Doppio clic su INSTALLA.BAT, rispondi Si' alla richiesta di Windows.
+     Se compare l'avviso blu "SmartScreen": Ulteriori informazioni > Esegui comunque.
+  3. Aspetta 10-15 minuti (serve internet). Scegli la password dell'amministratore (utente: admin).
+  4. Alla fine si apre Tabularium e sul desktop compare l'icona. Parte da solo con Windows.
+
+TELEFONO
+  Dentro Tabularium, menu a sinistra: "Collega il telefono" (indirizzo + codice QR).
+  Telefono e computer devono essere sullo stesso wifi; il computer deve essere acceso.
+  Consigliato: dare al PC un indirizzo fisso (vedi manuale).
+
+FILE
+  INSTALLA.BAT        installa; rilanciato con una versione nuova AGGIORNA (dati intatti)
+  AVVIA.BAT/FERMA.BAT avvia o ferma Tabularium
+  IMPOSTA-IP.BAT      indirizzo fisso nella rete di casa (propone .200, si puo' cambiare)
+  BACKUP.BAT          copia di sicurezza subito (automatica ogni giorno alle 12:30)
+  RESET-PASSWORD.BAT  password dimenticata
+  DISINSTALLA.BAT     toglie l'avvio automatico (i documenti restano)
+
+DOVE STA TUTTO
+  C:\Tabularium  (dati\archivio = documenti, dati\backup = copie, log\ = registri, config.env = impostazioni)
+  Database PostgreSQL come servizio "postgresql-tabularium" (porta 5433, solo dal computer stesso).
+
+NOVITA' DELLA VERSIONE 3.0
+  Windows e Linux hanno ora lo stesso numero di versione e lo stesso codice del programma.
+  La versione precedente per Windows era la 1.2; quella per Linux la 2.7.1.
+
+NOVITA' DELLA VERSIONE 1.2
+  Tabularium diventa software libero (licenza AGPL-3.0): vedi LICENSE.txt e TERZE-PARTI.txt.
+  IMPOSTA-IP.BAT non usa piu' un indirizzo fisso valido solo per alcuni router: propone un indirizzo
+  nella rete del router di casa (ultima cifra 200), controlla che sia libero e permette di sceglierne un altro.
+  Avvisi sul telefono: l'indirizzo da aprire toccando l'avviso e' quello attuale del PC (prima era un valore di prova).
+  Nuova pagina «Licenza» (si apre toccando la versione in alto): licenza, codice sorgente, privacy degli avvisi
+  ed eventuale pulsante per sostenere il progetto.
+
+LICENZA
+  Copyright (C) 2026 ByMe. Software libero, licenza GNU AGPL-3.0, SENZA ALCUNA GARANZIA.
+  Gli avvisi sul telefono passano dal server pubblico ntfy.sh (solo titolo del documento e giorni mancanti).
+
+NOVITA' DELLA VERSIONE 1.1
+  Scansione da telefono "come CamScanner": Tabularium trova il foglio (4 punti trascinabili), lo raddrizza,
+  toglie sfondo e ombre e sceglie l'aspetto (Bianco e nero pulito, Grigi, Colori). Per aggiornare basta
+  estrarre il nuovo zip e rilanciare INSTALLA.BAT (scarica anche la libreria OpenCV).
+
+Il manuale illustrato e' nel file Manuale-Tabularium-1.1-Windows.pdf.

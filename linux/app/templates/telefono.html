@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}Collega il telefono - Tabularium{% endblock %}
+{% block corpo %}
+<h1>Collega il telefono</h1>
+<p class="meta">Per usare Tabularium dal telefono (per esempio per fotografare i documenti) il telefono deve essere collegato <strong>allo stesso Wi-Fi di casa</strong> di questo computer, e questo computer deve essere acceso.</p>
+
+<section class="riquadro">
+  <h2>Inquadra il codice con la fotocamera</h2>
+  {% if qr %}<div class="qr">{{ qr|safe }}</div>{% endif %}
+  <p>Oppure apri il browser del telefono e scrivi questo indirizzo:</p>
+  <p><code class="nome-ntfy">{{ indirizzo }}</code></p>
+  <p class="meta">Poi accedi con il tuo nome utente e la tua password. Su Android puoi usare il menu del browser e scegliere «Aggiungi a schermata Home» per avere l'icona di Tabularium come un'app.</p>
+</section>
+
+<section class="riquadro">
+  <h2>Se il telefono non si collega</h2>
+  <ul>
+    <li>Controlla che telefono e computer siano sullo stesso Wi-Fi (non la rete «ospiti» e non i dati mobili).</li>
+    <li>Controlla che il computer sia acceso e non in sospensione.</li>
+    <li>Se l'indirizzo qui sopra è cambiato rispetto all'ultima volta, il computer non ha un indirizzo fisso: vedi il capitolo «Indirizzo fisso» del manuale.</li>
+  </ul>
+</section>
+{% endblock %}

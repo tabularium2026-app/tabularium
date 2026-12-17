@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block title %}Licenza - Tabularium{% endblock %}
+{% block corpo %}
+<h1>Tabularium è software libero</h1>
+<section class="riquadro">
+  <p>Tabularium v{{ versione }} · {{ piattaforma }} · Copyright © 2026 {{ autore }}</p>
+  <p>Questo programma è distribuito con licenza <strong>GNU Affero General Public License, versione 3</strong> (AGPL-3.0):
+    puoi usarlo, studiarlo, modificarlo e ridistribuirlo, alle condizioni della licenza. Viene fornito
+    <strong>senza alcuna garanzia</strong>.</p>
+  {% if piattaforma == 'Windows' %}{% set cartella = 'C:\\Tabularium' %}{% else %}{% set cartella = 'tabularium' %}{% endif %}
+  <p>Il codice sorgente completo è sul computer che fa da server, nella cartella <code>{{ cartella }}{{ '\\' if piattaforma == 'Windows' else '/' }}app</code>,
+    e online: <a href="{{ sorgente_url }}" target="_blank" rel="noopener">{{ sorgente_url }}</a>.</p>
+  <p class="meta">Il testo della licenza è nel file <code>{{ cartella }}{{ '\\' if piattaforma == 'Windows' else '/' }}LICENSE.txt</code>; i componenti di terze parti
+    (PostgreSQL, Tesseract, PyMuPDF, OpenCV e altri) e le loro licenze sono elencati in <code>{{ cartella }}{{ '\\' if piattaforma == 'Windows' else '/' }}TERZE-PARTI.txt</code>.</p>
+</section>
+<section class="riquadro">
+  <h2>Avvisi sul telefono e privacy</h2>
+  <p class="meta">Gli avvisi di scadenza passano dal server pubblico e gratuito <strong>ntfy.sh</strong> (a meno che
+    l'amministratore non ne indichi un altro). Il messaggio contiene solo il titolo del documento e i giorni che mancano,
+    mai il suo contenuto. Se non attivi gli avvisi, Tabularium non manda nulla fuori da casa.</p>
+</section>
+<section class="riquadro">
+  <h2>Da sapere</h2>
+  <p class="meta">Tabularium è un progetto personale, sviluppato nel tempo libero: non c'è assistenza garantita.
+    È pensato per la <strong>rete di casa</strong>: non va reso raggiungibile da internet (niente porte aperte sul router).
+    Le copie di sicurezza dei documenti restano responsabilità di chi lo usa.</p>
+  <p class="meta">Segnalazioni e domande: <a href="{{ sorgente_url }}/issues" target="_blank" rel="noopener">pagina del progetto</a>
+    oppure <a href="mailto:{{ contatto }}">{{ contatto }}</a>.</p>
+</section>
+{% if dona_url %}
+<section class="riquadro">
+  <h2>Sostieni Tabularium</h2>
+  <p>Tabularium è gratuito. Se ti è utile, puoi offrire un caffè a chi lo sviluppa.</p>
+  <p><a class="btn" href="{{ dona_url }}" target="_blank" rel="noopener">Fai una donazione</a></p>
+</section>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,51 @@
+services:
+  db:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: tabularium
+      POSTGRES_PASSWORD: "${DB_PASSWORD:?Manca il file .env nella cartella tabularium - non avviare nulla e leggi LEGGIMI.txt (sezione file .env perso)}"
+      POSTGRES_DB: tabularium
+    volumes:
+      - "${DATI_PATH:?Manca il file .env nella cartella tabularium - non avviare nulla e leggi LEGGIMI.txt (sezione file .env perso)}/db:/var/lib/postgresql/data"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U tabularium"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  app:
+    build: ./app
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: "postgresql://tabularium:${DB_PASSWORD}@db:5432/tabularium"
+      ARCHIVIO_PATH: /dati/archivio
+      CACHE_PATH: /dati/cache
+      TAB_USER: "${TAB_USER:?Manca il file .env nella cartella tabularium - non avviare nulla e leggi LEGGIMI.txt (sezione file .env perso)}"
+      TAB_PASSWORD: "${TAB_PASSWORD:?Manca il file .env nella cartella tabularium - non avviare nulla e leggi LEGGIMI.txt (sezione file .env perso)}"
+      TAB_SECRET: "${TAB_SECRET:?Manca il file .env nella cartella tabularium - non avviare nulla e leggi LEGGIMI.txt (sezione file .env perso)}"
+      TAB_PIATTAFORMA: Linux
+      PUBLIC_URL: "${PUBLIC_URL:-}"
+      TAB_AUTORE: "${TAB_AUTORE:-}"
+      TAB_SORGENTE_URL: "${TAB_SORGENTE_URL:-}"
+      TAB_DONA_URL: "${TAB_DONA_URL:-}"
+    volumes:
+      - ${DATI_PATH}/archivio:/dati/archivio
+      - ${DATI_PATH}/cache:/dati/cache
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on:
+      - app
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      SERVER_NAME: "${SERVER_NAME:-tabularium.lan}"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ${DATI_PATH}/caddy:/data

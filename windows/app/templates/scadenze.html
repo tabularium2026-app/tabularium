@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block title %}Scadenze - Tabularium{% endblock %}
+{% block corpo %}
+<h1>Scadenze</h1>
+<p class="meta">Tabularium ti avvisa quando mancano meno giorni di quelli indicati nel documento (di solito 3 mesi). La data si imposta nella pagina del documento: per le carte d'identità e i PDF con la data stampata la legge da solo.</p>
+{% if righe %}
+<table class="tab">
+  <thead><tr><th>Documento</th><th>Famiglia</th><th>Scadenza</th><th>Stato</th></tr></thead>
+  <tbody>
+  {% for r in righe %}
+    <tr>
+      <td><a href="/doc/{{ r.id }}">{{ r.title }}</a>{% if r.expiry_auto %} <span class="meta">(letta in automatico, da controllare)</span>{% endif %}</td>
+      <td>{{ r.famiglia or '-' }}</td>
+      <td>{{ r.expiry.strftime('%d/%m/%Y') }}</td>
+      <td><span class="st-{{ r.stato }}">
+        {% if r.stato == 'off' %}Avviso disattivato
+        {% elif r.stato == 'scaduto' %}Scaduto da {{ -r.giorni }} {{ 'giorno' if r.giorni == -1 else 'giorni' }}
+        {% elif r.stato == 'presto' %}Da rinnovare: {% if r.giorni == 0 %}scade oggi{% else %}tra {{ r.giorni }} {{ 'giorno' if r.giorni == 1 else 'giorni' }}{% endif %}
+        {% else %}Valido, mancano {{ r.giorni }} giorni{% endif %}</span></td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}
+  <p class="vuoto-msg">Nessun documento ha ancora una scadenza. Apri un documento, per esempio una carta d'identità o una polizza, e inserisci la data di scadenza.</p>
+{% endif %}
+{% endblock %}

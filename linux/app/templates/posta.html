@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% block title %}Posta in uscita - Tabularium{% endblock %}
+{% block corpo %}
+<h1>Posta in uscita</h1>
+<p class="meta">Qui si imposta l'account e-mail da cui Tabularium spedisce i documenti. Serve un indirizzo che ti permetta di inviare da programmi esterni.</p>
+<form method="post" class="riquadro">
+  <h2>Account di invio</h2>
+  <div class="griglia-form">
+    <label>Server di posta in uscita (SMTP) <input type="text" name="smtp_host" value="{{ cfg.smtp_host }}" placeholder="per esempio smtp.gmail.com"></label>
+    <label>Porta <input type="number" name="smtp_port" value="{{ cfg.smtp_port }}"></label>
+    <label>Sicurezza
+      <select name="smtp_sec">
+        <option value="starttls" {{ 'selected' if cfg.smtp_sec == 'starttls' }}>STARTTLS (porta 587, la più comune)</option>
+        <option value="ssl" {{ 'selected' if cfg.smtp_sec == 'ssl' }}>SSL/TLS (porta 465)</option>
+        <option value="none" {{ 'selected' if cfg.smtp_sec == 'none' }}>Nessuna (sconsigliato)</option>
+      </select></label>
+    <label>Nome utente <input type="text" name="smtp_user" value="{{ cfg.smtp_user }}" autocomplete="off"></label>
+    <label>Password {% if cfg.ha_password %}<span class="meta">(già salvata: lascia vuoto per non cambiarla)</span>{% endif %}
+      <input type="password" name="smtp_pass" autocomplete="new-password"></label>
+    <label>Indirizzo mittente <input type="text" name="smtp_from" value="{{ cfg.smtp_from }}" placeholder="Tabularium &lt;famiglia@esempio.it&gt;"></label>
+    <label>Peso massimo degli allegati (MB) <input type="number" name="smtp_max_mb" min="1" max="40" value="{{ cfg.smtp_max_mb }}"></label>
+  </div>
+  <details><summary>Esempio con Gmail</summary>
+    <p class="meta">Server <code>smtp.gmail.com</code>, porta <code>587</code>, STARTTLS. Nome utente: l'indirizzo Gmail. Come password serve una <strong>«password per le app»</strong> (si crea dall'account Google, con la verifica in due passaggi attiva), non la password normale.</p>
+  </details>
+  <label>Per provare, manda un messaggio a <input type="email" name="prova_a" value="{{ utente.email }}" placeholder="indirizzo e-mail"></label>
+  <div class="azioni">
+    <button class="btn" name="azione" value="salva">Salva</button>
+    <button class="btn" name="azione" value="prova">Salva e invia e-mail di prova</button>
+  </div>
+  <p class="meta">La password viene conservata nel database in forma non leggibile.</p>
+</form>
+
+<h2>Ultimi invii</h2>
+{% if registro %}
+<table class="tab">
+  <thead><tr><th>Quando</th><th>Da</th><th>A</th><th>Oggetto</th><th>Esito</th></tr></thead>
+  <tbody>{% for r in registro %}
+    <tr><td>{{ r.at.strftime('%d/%m/%Y %H:%M') }}</td><td>{{ r.by_user }}</td><td>{{ r.to_addrs }}</td><td>{{ r.subject }}</td>
+        <td>{% if r.ok %}Inviata{% else %}<span class="st-scaduto">Non riuscita</span> <span class="meta">{{ r.error }}</span>{% endif %}</td></tr>
+  {% endfor %}</tbody>
+</table>
+{% else %}<p class="meta">Nessun invio finora.</p>{% endif %}
+{% endblock %}

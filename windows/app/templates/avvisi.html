@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block title %}Avvisi sul telefono - Tabularium{% endblock %}
+{% block corpo %}
+<h1>Avvisi sul telefono</h1>
+<p class="meta">Quando un documento sta per scadere, Tabularium manda un messaggio sul telefono tramite l'app gratuita <strong>ntfy</strong>. Nel messaggio ci sono solo il nome del documento e i giorni che mancano.</p>
+<p class="meta">Da sapere: i messaggi passano dal server pubblico <strong>ntfy.sh</strong> (si può cambiare in «Impostazioni avanzate»). Chi conosce il nome segreto qui sotto può leggerli: per questo va tenuto per sé.</p>
+
+<section class="riquadro">
+  <h2>1. Collega il telefono</h2>
+  <ol>
+    <li>Installa l'app <strong>ntfy</strong> (Play Store o App Store).</li>
+    <li>Aprila, premi il <strong>+</strong> e scrivi questo nome esattamente come lo vedi:
+      <p><code class="nome-ntfy">{{ imp.ntfy_topic }}</code></p></li>
+    <li>Premi «Iscriviti». Oppure, dall'app, inquadra questo codice:
+      {% if qr %}<div class="qr">{{ qr|safe }}</div>{% endif %}</li>
+  </ol>
+  <p class="meta">Il nome è come una password: non darlo a persone fuori famiglia.</p>
+</section>
+
+<form method="post" class="riquadro">
+  <h2>2. Imposta gli avvisi</h2>
+  <label class="riga"><input type="checkbox" name="attivo" {% if imp.ntfy_on == '1' %}checked{% endif %}> Mandami gli avvisi di scadenza</label>
+  <label>Ora del controllo (da quest'ora in poi, una volta al giorno)
+    <input type="number" name="ora" min="0" max="23" value="{{ imp.ntfy_hour }}" style="width:5em"></label>
+  <label>Indirizzo di Tabularium da aprire toccando l'avviso
+    <input type="text" name="indirizzo" value="{{ imp.ntfy_url }}"></label>
+  <details><summary>Impostazioni avanzate</summary>
+    <label>Server ntfy <input type="text" name="server" value="{{ imp.ntfy_server }}"></label>
+  </details>
+  <p class="meta">Gli avvisi partono quando mancano i giorni indicati nel documento (di solito 90), poi a 30 giorni, a 7, a 1 e il giorno stesso. Se un documento è già scaduto, ti avvisa una volta sola.</p>
+  <div class="azioni">
+    <button class="btn" name="azione" value="salva">Salva</button>
+    <button class="btn" name="azione" value="prova">Salva e invia messaggio di prova</button>
+    <button class="btn" name="azione" value="ora">Controlla le scadenze adesso</button>
+  </div>
+</form>
+
+<form method="post" class="riquadro" onsubmit="return confirm('Il vecchio nome smetterà di funzionare e dovrai iscrivere di nuovo i telefoni. Continuare?');">
+  <h2>Cambiare il nome segreto</h2>
+  <p class="meta">Serve solo se qualcuno che non dovrebbe lo ha scoperto.</p>
+  <button class="btn" name="azione" value="nuovo">Crea un nuovo nome</button>
+</form>
+{% endblock %}

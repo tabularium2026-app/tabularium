@@ -1,0 +1,174 @@
+{% extends "base.html" %}
+{% block title %}{{ doc.title }} - Tabularium{% endblock %}
+{% block corpo %}
+{% if doc.deleted_at %}
+<p class="avviso" role="status">Questo documento è nel cestino (eliminato il {{ doc.deleted_at.strftime('%d/%m/%Y') }}).
+  <form method="post" action="/cestino/{{ doc.id }}/ripristina" style="display:inline"><button class="btn piccolo" type="submit">Ripristina</button></form></p>
+{% endif %}
+<div class="doc">
+  <section>
+    <div class="anteprima">
+      {% if doc.mime == 'application/pdf' %}
+        <iframe src="/doc/{{ doc.id }}/file" title="Anteprima di {{ doc.title }}"></iframe>
+      {% elif doc.mime.startswith('image/') %}
+        <img src="/doc/{{ doc.id }}/file" alt="{{ doc.title }}">
+      {% elif doc.mime.startswith('audio/') %}
+        <audio controls src="/doc/{{ doc.id }}/file"></audio>
+      {% else %}
+        <p>Anteprima non disponibile per questo tipo di file.</p>
+      {% endif %}
+    </div>
+    <p class="meta">{{ doc.filename }} · {{ doc.size|dim }} · {% if doc.version > 1 %}versione {{ doc.version }} · {% endif %}caricato il {{ doc.created_at.strftime('%d/%m/%Y') }}</p>
+    <a class="btn vuoto piccolo" href="/doc/{{ doc.id }}/file" target="_blank" rel="noopener">Apri</a>
+    <a class="btn vuoto piccolo" href="/doc/{{ doc.id }}/file?download=1">Scarica</a>
+    {% if doc.mime == 'application/pdf' or doc.mime.startswith('image/') %}
+    <form method="post" action="/esporta/pdf" target="_blank" style="display:inline">
+      <input type="hidden" name="ids" value="{{ doc.id }}">
+      <button class="btn vuoto piccolo" type="submit" title="Apre il documento pronto da stampare">Stampa</button>
+    </form>
+    {% endif %}
+    <form method="post" action="/invia" style="display:inline">
+      <input type="hidden" name="ids" value="{{ doc.id }}">
+      <button class="btn vuoto piccolo" type="submit" title="Invia questo documento per e-mail">Invia per e-mail</button>
+    </form>
+    {% if puo_scrivere and (doc.mime == 'application/pdf' or doc.mime.startswith('image/')) %}
+    <div class="azioni" style="margin-top:.75rem">
+      <span class="meta" style="margin:0">Ruota:</span>
+      <form method="post" action="/doc/{{ doc.id }}/ruota"><input type="hidden" name="gradi" value="270"><button class="btn vuoto piccolo" type="submit" title="Ruota di 90 gradi a sinistra">&#8634; a sinistra</button></form>
+      <form method="post" action="/doc/{{ doc.id }}/ruota"><input type="hidden" name="gradi" value="90"><button class="btn vuoto piccolo" type="submit" title="Ruota di 90 gradi a destra">&#8635; a destra</button></form>
+      <form method="post" action="/doc/{{ doc.id }}/ruota"><input type="hidden" name="gradi" value="180"><button class="btn vuoto piccolo" type="submit" title="Capovolgi (180 gradi)">180&deg;</button></form>
+      <form method="post" action="/doc/{{ doc.id }}/ocr"><button class="btn vuoto piccolo" type="submit" title="Rilegge il testo e cerca di nuovo la scadenza">Rileggi il testo</button></form>
+    </div>
+    {% endif %}
+    {% if puo_scrivere %}
+    <details class="riquadro versione-nuova" style="margin-top:1rem">
+      <summary><strong>Sostituire il file con uno nuovo</strong></summary>
+      <p class="meta">Per esempio per un documento rinnovato. Il file attuale non va perso: resta nell'elenco delle versioni precedenti. Le date lette in automatico verranno proposte di nuovo.</p>
+      <form method="post" action="/doc/{{ doc.id }}/sostituisci" enctype="multipart/form-data">
+        <label>File nuovo <input type="file" name="file" required></label>
+        <label>Motivo della sostituzione (facoltativo) <input type="text" name="nota" maxlength="200" placeholder="Per esempio: rinnovo 2027"></label>
+        <button class="btn piccolo" type="submit">Sostituisci</button>
+      </form>
+    </details>
+    {% endif %}
+    {% if versioni %}
+    <h2>Versioni precedenti</h2>
+    <table class="tab">
+      <thead><tr><th>Ver.</th><th>Caricata il</th><th>File</th><th></th></tr></thead>
+      <tbody>
+      {% for v in versioni %}
+      <tr>
+        <td>{{ v.n }}</td>
+        <td>{{ v.created_at.strftime('%d/%m/%Y') }}<br><span class="meta">sostituita{% if v.replaced_by %} da {{ v.replaced_by }}{% endif %}{% if v.note %}: {{ v.note }}{% endif %}</span></td>
+        <td>{{ v.filename }}<br><span class="meta">{{ v.size|dim }}</span></td>
+        <td class="azioni">
+          <a class="btn vuoto piccolo" href="/doc/{{ doc.id }}/versione/{{ v.id }}/file" target="_blank" rel="noopener">Apri</a>
+          {% if puo_scrivere %}
+          <form method="post" action="/doc/{{ doc.id }}/versione/{{ v.id }}/ripristina" onsubmit="return confirm('Rimettere in uso la versione {{ v.n }}? Quella attuale resterà tra le versioni precedenti.');"><button class="btn vuoto piccolo" type="submit">Rimetti in uso</button></form>
+          {% endif %}
+          {% if e_admin %}
+          <form method="post" action="/doc/{{ doc.id }}/versione/{{ v.id }}/elimina" onsubmit="return confirm('Eliminare per sempre la versione {{ v.n }}? Non si potrà recuperare.');"><button class="btn pericolo piccolo" type="submit">Elimina</button></form>
+          {% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% endif %}
+    {% if doc.ocr_state in ('todo', 'work') %}
+      <p class="meta" id="ocr-stato" data-doc="{{ doc.id }}">Sto leggendo il testo del documento: la pagina si aggiorna da sola.</p>
+    {% elif doc.ocr_state in ('ok', 'fail') and doc.ocr_note %}
+      <p class="avviso-auto" id="ocr-nota">{{ doc.ocr_note }}</p>
+    {% endif %}
+    {% if doc.ocr_state not in ('todo', 'work') and doc.ocr_text %}
+      <details class="testo-letto"><summary>Testo letto dal documento</summary><pre class="ocr">{{ doc.ocr_text }}</pre></details>
+    {% endif %}
+  </section>
+
+  <section>
+    <h1>{{ doc.title }}</h1>
+    <form method="post" action="/doc/{{ doc.id }}">
+     <fieldset class="solo-lettura" {{ 'disabled' if not puo_scrivere }}>
+      <label class="campo">Titolo<input name="title" value="{{ doc.title }}" required></label>
+      <label class="campo">Famiglia (che tipo di documento è)
+        <select name="family_id">
+          <option value="">Senza famiglia</option>
+          {% for f in famiglie %}<option value="{{ f.id }}" {{ 'selected' if f.id == doc.family_id }}>{{ f.name }}</option>{% endfor %}
+        </select>
+      </label>
+      <label class="campo">Etichette (a chi o a cosa si riferisce, separate da virgola)
+        <input name="etichette" id="etichette" value="{{ etichette_doc }}" placeholder="Per esempio: Leonardo, Fiat Panda" autocomplete="off">
+      </label>
+      {% if tags %}
+      <div class="sugg">
+        <span class="meta" style="margin:0">Già usate:</span>
+        {% for t in tags %}<button type="button" class="btn vuoto piccolo" data-etichetta="{{ t.name }}">{{ t.name }}</button>{% endfor %}
+      </div>
+      {% endif %}
+      <label class="campo">Data del documento<input type="date" name="doc_date" value="{{ doc.doc_date or '' }}"></label>
+      {% if doc.doc_date and doc.doc_date_auto %}
+        <p class="avviso-auto">Data letta automaticamente dal documento (emissione). Controllala e premi «Salva modifiche» per confermarla.</p>
+      {% endif %}
+      {% for k in doc.defcampi or [] %}
+        <label class="campo">{{ k.label }}
+          <input name="f_{{ k.key }}" type="{{ k.type }}" value="{{ doc.fields.get(k.key, '') }}">
+        </label>
+      {% endfor %}
+
+      <fieldset class="gruppo">
+        <legend>Scadenza e promemoria</legend>
+        <label class="campo">Data di scadenza<input type="date" name="expiry" value="{{ doc.expiry or '' }}"></label>
+        {% if doc.expiry and doc.expiry_auto %}
+          <p class="avviso-auto">Scadenza letta automaticamente dal documento. Controlla che sia giusta e premi «Salva modifiche» per confermarla.</p>
+        {% endif %}
+        <label class="campo">Avvisami
+          <select name="remind_days">
+            {% for g, t in [(15, '15 giorni'), (30, '1 mese'), (60, '2 mesi'), (90, '3 mesi'), (120, '4 mesi'), (180, '6 mesi'), (365, '1 anno')] %}
+              <option value="{{ g }}" {{ 'selected' if g == doc.remind_days }}>{{ t }} prima</option>
+            {% endfor %}
+          </select>
+        </label>
+        <label class="spunta"><input type="checkbox" name="expiry_off" {{ 'checked' if doc.expiry_off }}> Non avvisarmi più (documento rinnovato o non più valido)</label>
+      </fieldset>
+
+      <label class="campo">Note<textarea name="notes">{{ doc.notes }}</textarea></label>
+      {% if puo_scrivere %}<button class="btn" type="submit">Salva modifiche</button>{% else %}<p class="meta">Hai il ruolo di lettore: puoi guardare e inviare il documento, ma non modificarlo.</p>{% endif %}
+     </fieldset>
+    </form>
+
+    <h2>Documenti collegati</h2>
+    {% if collegati %}
+    <ul class="coll">
+      {% for c in collegati %}
+      <li>
+        <a href="/doc/{{ c.id }}"><img src="/doc/{{ c.id }}/thumb" alt=""></a>
+        <div class="t"><a href="/doc/{{ c.id }}">{{ c.title }}</a><br><span class="meta">{{ c.famiglia or 'Senza famiglia' }}</span></div>
+        {% if puo_scrivere %}<form method="post" action="/doc/{{ doc.id }}/unlink/{{ c.id }}"><button class="btn pericolo piccolo" type="submit">Scollega</button></form>{% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}
+      <p class="meta">Nessun collegamento. Cerca qui sotto un altro documento da collegare.</p>
+    {% endif %}
+    {% if puo_scrivere %}
+    <label class="campo">Collega a un altro documento
+      <input type="search" id="cerca-collegamento" data-doc="{{ doc.id }}" placeholder="Scrivi parte del titolo">
+    </label>
+    <div class="risultati" id="risultati-collegamento"></div>
+
+    {% if not doc.deleted_at %}
+    <h2>Eliminare</h2>
+    <p class="meta">Il documento va nel cestino: si può ripristinare finché un amministratore non lo elimina per sempre.</p>
+    <form method="post" action="/doc/{{ doc.id }}/delete" onsubmit="return confirm('Spostare questo documento nel cestino?');">
+      <button class="btn pericolo" type="submit">Sposta nel cestino</button>
+    </form>
+    {% endif %}
+    {% if e_admin %}
+    <form method="post" action="/doc/{{ doc.id }}/purge" style="margin-top:.6rem" onsubmit="return confirm('Eliminare PER SEMPRE questo documento con tutte le sue versioni? Non si potrà recuperare.');">
+      <button class="btn pericolo vuoto" type="submit">Elimina per sempre (amministratore)</button>
+    </form>
+    {% endif %}
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

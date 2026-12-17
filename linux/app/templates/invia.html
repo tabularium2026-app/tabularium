@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}Invia per e-mail - Tabularium{% endblock %}
+{% block corpo %}
+<h1>Invia per e-mail</h1>
+{% if not pronta %}
+  <p class="avviso">L'invio delle e-mail non è ancora configurato.{% if e_admin %} <a href="/posta">Imposta la posta</a>.{% else %} Chiedi a un amministratore di impostarlo.{% endif %}</p>
+{% endif %}
+{% if errore %}<p class="avviso" role="alert">{{ errore }}</p>{% endif %}
+<form method="post" action="/invia" class="riquadro">
+  {% for d in docs %}<input type="hidden" name="ids" value="{{ d.id }}">{% endfor %}
+  <h2>Documenti da inviare ({{ docs|length }})</h2>
+  <ul>{% for d in docs %}<li>{{ d.title }} <span class="meta">· {{ d.size|dim }}</span></li>{% endfor %}</ul>
+  <label>A chi (più indirizzi separati da virgola)
+    <input type="text" name="a" value="{{ v.a }}" list="recenti" required autocomplete="off" placeholder="nome@esempio.it">
+    <datalist id="recenti">{% for r in recenti %}<option value="{{ r }}">{% endfor %}</datalist></label>
+  <label>Oggetto <input type="text" name="oggetto" value="{{ v.oggetto }}"></label>
+  <label>Messaggio (facoltativo) <textarea name="testo" rows="4">{{ v.testo }}</textarea></label>
+  <label class="riga"><input type="checkbox" name="zip" {{ 'checked' if v.zip }}> Metti tutti i documenti in un unico file ZIP</label>
+  <p class="meta">Peso massimo degli allegati: {{ max_mb }} MB.</p>
+  <div class="azioni">
+    <button class="btn" name="azione" value="invia" {{ 'disabled' if not pronta }}>Invia</button>
+    <a class="btn vuoto" href="/">Annulla</a>
+  </div>
+</form>
+{% endblock %}

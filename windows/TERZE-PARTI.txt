@@ -1,0 +1,30 @@
+TABULARIUM 3.0 (WINDOWS) - COMPONENTI DI TERZE PARTI
+====================================================
+Tabularium (licenza AGPL-3.0, vedi LICENSE.txt) usa questi componenti, scaricati durante
+l'installazione. Ognuno resta dei suoi autori, con la sua licenza.
+
+Programmi installati da INSTALLA.BAT
+  Python 3                     Python Software Foundation License
+  PostgreSQL 17                PostgreSQL License (simile a MIT/BSD)
+  Tesseract OCR (UB-Mannheim)  Apache License 2.0
+  tessdata_fast (lingue OCR)   Apache License 2.0
+
+Librerie Python (app/requirements.txt)
+  FastAPI                      MIT
+  Uvicorn                      BSD 3-Clause
+  Jinja2                       BSD 3-Clause
+  python-multipart             Apache License 2.0
+  psycopg 3 (+ pool)           GNU LGPL 3.0
+  PyMuPDF                      GNU AGPL 3.0 (oppure licenza commerciale Artifex)
+  Pillow                       MIT-CMU (HPND)
+  itsdangerous                 BSD 3-Clause
+  segno                        BSD 3-Clause
+  opencv-python-headless       Apache License 2.0 (OpenCV 4.5 e successivi)
+
+Servizi esterni (solo se attivati)
+  ntfy / ntfy.sh               avvisi sul telefono: server pubblico gratuito, app Apache 2.0 / GPL 2.0.
+                               Riceve solo il titolo del documento e i giorni alla scadenza.
+  Server di posta (SMTP)       quello indicato dall'amministratore in «Posta in uscita».
+
+Perche' AGPL: PyMuPDF e' distribuito con licenza AGPL-3.0, che richiede che anche il programma
+che lo usa sia distribuito con la stessa licenza e con il codice sorgente disponibile.

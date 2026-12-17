@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Accedi - Tabularium</title>
+  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+  <link rel="icon" href="/static/favicon.ico" sizes="48x48">
+  <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
+  <link rel="manifest" href="/static/manifest.webmanifest">
+  <meta name="theme-color" content="#1f6b65">
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<form class="accesso" method="post" action="/login">
+  <img class="logo-grande" src="/static/logo.svg" alt="" width="84" height="84">
+  <span class="marchio">Tabularium</span> <span class="versione">v{{ versione }} · {{ piattaforma }}</span>
+  {% if errore %}<p class="errore" role="alert">{{ errore }}</p>{% endif %}
+  <label class="campo">Utente<input name="utente" autocomplete="username" required autofocus></label>
+  <label class="campo">Password<input name="password" type="password" autocomplete="current-password" required></label>
+  <button class="btn" type="submit">Accedi</button>
+</form>
+</body>
+</html>

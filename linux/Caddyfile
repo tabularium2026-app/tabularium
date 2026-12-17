@@ -1,0 +1,15 @@
+{
+	local_certs
+	auto_https disable_redirects
+}
+
+# Accesso semplice via IP o nome, senza HTTPS
+http://:80 {
+	reverse_proxy app:8000
+}
+
+# Accesso HTTPS con certificato interno (consigliato per la fotocamera)
+{$SERVER_NAME} {
+	tls internal
+	reverse_proxy app:8000
+}

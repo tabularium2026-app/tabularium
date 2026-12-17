@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+{% block corpo %}
+{% if in_scadenza and not q and not sel and not sel_tag %}
+<section class="scadenze-box" aria-labelledby="t-scad">
+  <h2 id="t-scad">Documenti da rinnovare</h2>
+  <ul>
+  {% for s in in_scadenza %}
+    <li><a href="/doc/{{ s.id }}">{{ s.title }}</a>:
+      <span class="st-{{ 'scaduto' if s.giorni < 0 else 'presto' }}">
+      {% if s.giorni < 0 %}scaduto da {{ -s.giorni }} {{ 'giorno' if s.giorni == -1 else 'giorni' }}
+      {% elif s.giorni == 0 %}scade oggi
+      {% else %}scade il {{ s.expiry.strftime('%d/%m/%Y') }}, tra {{ s.giorni }} {{ 'giorno' if s.giorni == 1 else 'giorni' }}{% endif %}</span></li>
+  {% endfor %}
+  </ul>
+  <a href="/scadenze">Vedi tutte le scadenze</a>
+</section>
+{% endif %}
+
+<div class="azioni">
+  {% if puo_scrivere %}
+  <form method="post" action="/upload" enctype="multipart/form-data">
+    {% if sel.isdigit() and sel != '0' %}<input type="hidden" name="family_id" value="{{ sel }}">{% endif %}
+    <label class="btn" for="carica">Carica documenti</label>
+    <input class="nascosto" id="carica" type="file" name="files" multiple data-autosubmit
+           accept=".pdf,.jpg,.jpeg,.png,.heic,.webp,.tif,.tiff,.mp3,.m4a,.wav,.ogg,.opus,.aac,application/pdf,image/*,audio/*">
+  </form>
+  <a class="btn vuoto" href="/scansiona">Scansiona pagine</a>
+  {% endif %}
+  {% if q %}<span>Risultati per «{{ q }}»: {{ docs|length }}</span>{% endif %}
+  {% if nome_tag %}<span>Etichetta <strong>{{ nome_tag }}</strong>: {{ docs|length }} documenti · <a href="/">mostra tutto</a></span>{% endif %}
+</div>
+
+{% if docs %}
+<form method="post" id="selezione">
+<div class="barra-sel" role="group" aria-label="Esporta o stampa i documenti scelti">
+  <span id="sel-n" class="meta" style="margin:0">Nessun documento scelto</span>
+  <button type="button" class="btn vuoto piccolo" id="sel-tutti">Scegli tutti quelli mostrati</button>
+  <button type="button" class="btn vuoto piccolo" id="sel-nessuno">Togli la scelta</button>
+  <button class="btn piccolo" type="submit" formaction="/esporta/zip" data-serve-sel title="Scarica un file ZIP con i documenti scelti e un elenco.csv da aprire con Excel">Scarica in un file ZIP</button>
+  <button class="btn piccolo" type="submit" formaction="/esporta/pdf" formtarget="_blank" data-serve-sel title="Unisce i documenti in un solo PDF pronto da stampare">Stampa</button>
+  <button class="btn piccolo" type="submit" formaction="/invia" data-serve-sel title="Invia i documenti scelti per e-mail">Invia per e-mail</button>
+</div>
+<ul class="griglia">
+  {% for d in docs %}
+  <li class="cella">
+    <label class="scegli" title="Scegli questo documento"><input type="checkbox" name="ids" value="{{ d.id }}" aria-label="Scegli {{ d.title }}"></label>
+    <a class="scheda" href="/doc/{{ d.id }}">
+      <div class="foto">
+        <img src="/doc/{{ d.id }}/thumb" alt="" loading="lazy">
+        {% if d.n_link %}<span class="badge" title="Documenti collegati">{{ d.n_link }}</span>{% endif %}
+      </div>
+      <div class="tit">{{ d.title }}</div>
+      <div class="sub">{{ d.famiglia or 'Senza famiglia' }}{% if d.etichette %} · {{ d.etichette }}{% endif %}</div>
+    </a>
+  </li>
+  {% endfor %}
+</ul>
+</form>
+{% else %}
+<div class="vuoto-msg">
+  {% if q or sel or sel_tag %}
+    <p>Nessun documento corrisponde alla ricerca o al filtro scelto.</p>
+  {% else %}
+    <h1>L'archivio è vuoto</h1>
+    <p>Carica un PDF, una foto o un audio, oppure scansiona le pagine di un documento cartaceo con la fotocamera del telefono.</p>
+  {% endif %}
+</div>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,161 @@
+TABULARIUM 3.0 - LINUX
+======================
+L'archivio dei documenti di casa, per Ubuntu Server (consigliato dentro una macchina virtuale).
+Software libero, licenza GNU AGPL-3.0 (vedi LICENSE.txt e TERZE-PARTI.txt). Copyright (C) 2026 ByMe.
+
+PREREQUISITI
+  - Ubuntu Server LTS (24.04 o successiva), installato su un PC o in una macchina virtuale
+  - macchina virtuale: VMware Workstation/Player o VirtualBox, virtualizzazione attiva nel BIOS,
+    almeno 2 CPU, 4 GB di RAM e 20 GB di disco (piu' lo spazio per i documenti),
+    scheda di rete in modalita' BRIDGE (cosi' il telefono la raggiunge)
+  - un PC host che resti acceso
+  - internet durante l'installazione (e dopo, per avvisi sul telefono ed e-mail)
+  - telefoni collegati allo stesso wifi
+
+CREARE LA MACCHINA VIRTUALE (una volta sola) - i passi completi sono nel manuale
+  1. Scarica Ubuntu Server LTS (ubuntu.com/download/server) e crea una nuova VM con i valori qui sopra.
+  2. Rete: «Bridged» (VMware) o «Scheda con bridge» (VirtualBox).
+  3. Installa Ubuntu: scegli lingua e tastiera, lascia la rete in automatico, attiva «Install OpenSSH server».
+  4. Al termine entra con il tuo utente e annota l'indirizzo che compare con:  hostname -I
+
+INSTALLARE TABULARIUM
+  1. Copia Tabularium-3.0-Linux.zip nella VM (WinSCP, oppure  scp Tabularium-3.0-Linux.zip UTENTE@IP-DELLA-VM:)
+  2. Nella VM:
+       sudo apt install -y unzip
+       unzip Tabularium-3.0-Linux.zip && cd tabularium
+  3. (Facoltativo) Se hai aggiunto un secondo disco virtuale per i dati:
+       lsblk                                  # trova il disco, es. /dev/sdb
+       sudo ./prepara-disco-dati.sh /dev/sdb
+  4. Installa e avvia tutto:   ./installa.sh
+     Alla fine mostra indirizzo, utente e password: ANNOTALI.
+  5. Consigliato: indirizzo fisso nella rete di casa:   sudo bash imposta-ip.sh
+     Propone un indirizzo che finisce con 200 nella rete del router, controlla che sia libero,
+     permette di sceglierne un altro e aggiorna da solo la configurazione di Tabularium.
+  6. Dal telefono o dal PC apri  http://INDIRIZZO-DELLA-VM
+
+AGGIORNARE (i dati non si toccano)
+  Copia il nuovo zip nella VM e, dalla cartella che lo contiene:
+       unzip -o Tabularium-3.0-Linux.zip
+       cd tabularium
+       docker compose up -d --build
+  Il file .env, il database e i documenti in /dati restano com'erano.
+
+DOVE STANNO I DATI (tutto in /dati)
+  /dati/db         database PostgreSQL
+  /dati/archivio   file dei documenti
+  /dati/cache      miniature (ricostruibili)
+  /dati/backup     backup notturno (ore 02:30)
+
+COMANDI UTILI (dalla cartella tabularium)
+  docker compose ps            stato dei servizi
+  docker compose logs -f app   log dell'applicazione
+  docker compose restart       riavvio
+  ./backup.sh                  backup manuale
+
+PASSWORD E FILE .ENV
+  Utente e password iniziali sono nel file .env (TAB_USER / TAB_PASSWORD). Fanne una copia sul PC:
+    scp UTENTE@IP-DELLA-VM:tabularium/.env .
+  Se si perde, NON lanciare installa.sh: usa  bash ripara-env.sh  (dalla cartella tabularium).
+  Ricrea il .env e riallinea la password del database senza toccare documenti e dati.
+  Poi rientra con il tuo utente e reinserisci la password della posta in "Posta in uscita".
+  Password dimenticata:  docker compose exec app python reset_password.py NOME_UTENTE NUOVA_PASSWORD
+
+HTTPS (facoltativo)
+  In .env c'e' SERVER_NAME=tabularium.lan. Se nel router associ quel nome
+  all'IP della VM, https://tabularium.lan funziona con certificato interno
+  (il telefono chiedera' di fidarsi del certificato).
+  La scansione dal telefono funziona anche in http://IP.
+
+PRIVACY
+  Documenti e database restano nella VM. Gli avvisi sul telefono (se attivati) passano dal server
+  pubblico ntfy.sh e contengono solo il titolo del documento e i giorni alla scadenza.
+
+NOVITA' DELLA VERSIONE 3.0
+  - Windows e Linux hanno ora lo stesso numero di versione e lo stesso codice del programma
+    (la versione precedente per Linux era la 2.7.1, quella per Windows la 1.2).
+  - Tabularium diventa software libero (licenza AGPL-3.0): LICENSE.txt, TERZE-PARTI.txt e nuova
+    pagina «Licenza» (si apre toccando la versione in alto), con eventuale pulsante per sostenere il progetto.
+  - Nuova pagina «Collega il telefono» (indirizzo + codice QR), come nella versione Windows.
+  - Nuovo imposta-ip.sh per dare alla VM un indirizzo fisso senza modificare a mano i file di rete.
+  - Avvisi sul telefono: l'indirizzo da aprire toccando l'avviso viene da PUBLIC_URL nel .env
+    (scritto da installa.sh e aggiornato da imposta-ip.sh), non piu' da un valore fisso.
+
+NOVITA' DELLA VERSIONE 2
+  - Etichette: oltre alla famiglia (che tipo di documento e'), ogni documento
+    puo' avere etichette libere (Leonardo, Fiat Panda...). Nella barra laterale
+    si filtra per etichetta; la ricerca in alto le comprende.
+  - Lettura del testo (OCR) in automatico, con ricerca nel contenuto.
+  - Scadenza letta dal documento (da controllare e confermare con "Salva").
+  - Avviso nella home e pagina "Scadenze" (di solito 3 mesi prima).
+  - Rotazione dei documenti e pulsante "Rileggi il testo".
+
+NOVITA' DELLA VERSIONE 2.7.1
+- Se il file .env manca, Docker ora si ferma subito con un messaggio chiaro invece di avviare un database vuoto.
+
+NOVITA' DELLA VERSIONE 2.7
+- Scansione da telefono "come CamScanner": dopo la foto, Tabularium trova da solo il foglio (4 punti),
+  tu puoi trascinare i punti per correggere; poi raddrizza la prospettiva, toglie sfondo e ombre e
+  sceglie l'aspetto: Bianco e nero pulito (predefinito), Grigi, Colori.
+- Ogni pagina ha i tasti: modifica ritaglio, ruota a sinistra/destra, sposta, rimuovi.
+- Si aggiorna con il solito procedimento (nuovo zip, docker compose up -d --build): serve la libreria OpenCV,
+  che viene scaricata durante la ricostruzione (internet necessario).
+
+NOVITA' DELLA VERSIONE 2.6
+- La versione ora indica anche la PIATTAFORMA: in alto si legge «v2.6 · Linux», e lo stesso nome
+  compare nel file zip (Tabularium-2.6-Linux.zip), nel manuale e in VERSIONE.txt.
+  In futuro ci sara' anche la versione per Windows (con AVVIA.BAT) con lo stesso schema di nome.
+- Scansione da telefono: le foto vengono copiate subito in memoria e rimpicciolite (da diversi MB a
+  poche centinaia di KB), e se la rete cade per un attimo il salvataggio riprova da solo. Risolve
+  l'errore «Failed to fetch» al momento di salvare.
+
+NOVITA' DELLA VERSIONE 2.5
+- Utenti e ruoli. Menu «Utenti» (solo amministratore):
+    Amministratore = tutto;
+    Redattore      = cerca, carica, scansiona, modifica, sostituisce file, sposta nel cestino, stampa, invia;
+    Lettore        = cerca, apre, stampa, invia.
+  L'utente e la password del file .env diventano il primo amministratore (nome «admin»).
+  Dopo l'aggiornamento tutti devono rientrare una volta. Ognuno cambia la propria password da «Il mio account».
+  Password dimenticata: docker compose exec app python reset_password.py NOME_UTENTE NUOVA_PASSWORD
+- Versioni: «Sostituire il file» nella scheda tiene il vecchio file come versione precedente.
+  Si puo' rimettere in uso una versione vecchia. Solo l'amministratore elimina le versioni.
+- Cestino: «Sposta nel cestino» nasconde il documento senza cancellarlo. Solo l'amministratore lo elimina
+  per sempre (con tutte le versioni) o svuota il cestino.
+- Invio per e-mail: dalla libreria (documenti scelti) o dalla scheda. Menu «Posta in uscita» (amministratore)
+  per impostare il server SMTP; la password e' cifrata nel database. Registro degli ultimi invii.
+
+NOVITA' DELLA VERSIONE 2.4
+- Avvisi di scadenza sul telefono con l'app gratuita ntfy (Android e iPhone).
+  Menu «Avvisi sul telefono»: nome segreto, codice QR, ora del controllo, messaggio di prova.
+- Gli avvisi partono a inizio periodo (di solito 90 giorni), poi a 30, 7, 1 giorno e il giorno stesso.
+  Nel messaggio ci sono solo il titolo del documento e i giorni che mancano.
+- Il server deve avere internet (usa ntfy.sh). Nuova libreria: segno (per il codice QR).
+
+NOVITA' DELLA VERSIONE 2.3
+- Lettura delle date molto migliorata sulle scansioni con piu' tessere sullo stesso foglio
+  (fronte e retro della carta d'identita'): il foglio viene diviso, raddrizzato da solo
+  (anche se capovolto) e riletto a piu' ingrandimenti.
+- I documenti gia' presenti vengono riletti automaticamente al primo avvio.
+
+NOVITA' DELLA VERSIONE 2.2
+  - Logo "La Tabula": nell'intestazione, nella pagina di accesso, come icona
+    della scheda del browser e come icona da mettere sulla schermata Home del
+    telefono (Android: menu del browser > Aggiungi a schermata Home;
+    iPhone: Condividi > Aggiungi alla schermata Home).
+  - Sul telefono la barra laterale e' una fila di pulsanti scorrevole.
+  - Accanto a questo pacchetto c'e' il manuale d'uso in PDF per la famiglia.
+
+NOVITA' DELLA VERSIONE 2.1
+  - Lettura migliorata delle tessere (carta d'identita', patente...): il
+    programma ritaglia la tessera dal foglio, la ingrandisce, la legge piu'
+    volte e, se e' capovolta o girata, la raddrizza da solo per leggerla.
+  - Propone anche la DATA DI EMISSIONE nel campo "Data del documento", oltre
+    alla scadenza: se e' sbagliata si corregge e si preme "Salva modifiche".
+  - Se non riesce a leggere, la pagina del documento spiega perche'.
+  - Il numero di versione e' scritto accanto a "Tabularium" in alto.
+  - Esporta/stampa: nella libreria spunta i documenti, poi "Scarica in un file
+    ZIP" (con elenco.csv apribile in Excel) oppure "Stampa" (un solo PDF da
+    stampare). Nel singolo documento c'e' il pulsante "Stampa".
+  - Piu' tentativi di lettura per le tessere con scritte molto piccole.
+    Se le date sono illeggibili si scrivono a mano (la scheda lo spiega).
+  - Al primo avvio i documenti gia' presenti vengono riletti col nuovo metodo
+    (le scadenze gia' confermate a mano non vengono toccate).

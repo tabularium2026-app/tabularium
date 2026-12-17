@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Tabularium{% endblock %}</title>
+  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+  <link rel="icon" href="/static/favicon.ico" sizes="48x48">
+  <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
+  <link rel="manifest" href="/static/manifest.webmanifest">
+  <meta name="theme-color" content="#1f6b65">
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="top">
+  <a class="marchio" href="/"><img class="logo" src="/static/logo.svg" alt="" width="34" height="34">Tabularium</a><a class="versione" href="/licenza" title="Versione installata, licenza e informazioni">v{{ versione }} · {{ piattaforma }}</a>
+  <form class="cerca" action="/" method="get" role="search">
+    <input type="search" name="q" value="{{ q|default('') }}" placeholder="Cerca nei documenti, nelle etichette, nel testo" aria-label="Cerca">
+  </form>
+  <nav>
+    {% if puo_scrivere %}<a class="btn" href="/scansiona">Scansiona</a>{% endif %}
+    {% if utente %}<a class="utente" href="/account" title="Il mio account">{{ utente.display_name or utente.username }} <small>({{ nomi_ruolo[utente.role] }})</small></a>{% endif %}
+    <a href="/logout">Esci</a>
+  </nav>
+</header>
+<div class="impianto">
+  <aside class="lato">
+    <a class="voce {{ 'on' if sel|default('') == '' and not q|default('') and not sel_tag|default('') }}" href="/">Tutti i documenti <span>{{ totale|default('') }}</span></a>
+    <h3>Famiglie</h3>
+    {% for f in famiglie %}
+      <a class="voce {{ 'on' if sel|default('') == f.id|string }}" href="/?famiglia={{ f.id }}">{{ f.name }} <span>{{ f.n }}</span></a>
+    {% endfor %}
+    <a class="voce {{ 'on' if sel|default('') == '0' }}" href="/?famiglia=0">Senza famiglia <span>{{ senza|default('') }}</span></a>
+    {% if tags %}
+    <h3>Etichette</h3>
+    {% for t in tags %}
+      <a class="voce {{ 'on' if sel_tag|default('') == t.id|string }}" href="/?etichetta={{ t.id }}">{{ t.name }} <span>{{ t.n }}</span></a>
+    {% endfor %}
+    {% endif %}
+    <h3>Gestione</h3>
+    <a class="voce {{ 'on' if sel|default('') == 's' }}" href="/scadenze">Scadenze {% if scadenze_n %}<span class="allarme" title="Documenti da rinnovare">{{ scadenze_n }}</span>{% endif %}</a>
+    {% if puo_scrivere %}<a class="voce {{ 'on' if sel|default('') == 'c' }}" href="/cestino">Cestino {% if n_cestino %}<span>{{ n_cestino }}</span>{% endif %}</a>{% endif %}
+    <a class="voce {{ 'on' if sel|default('') == 't' }}" href="/telefono">Collega il telefono</a>
+    {% if e_admin %}
+    <a class="voce {{ 'on' if sel|default('') == 'a' }}" href="/avvisi">Avvisi sul telefono</a>
+    <a class="voce {{ 'on' if sel|default('') == 'p' }}" href="/posta">Posta in uscita</a>
+    <a class="voce {{ 'on' if sel|default('') == 'f' }}" href="/famiglie">Gestisci famiglie</a>
+    <a class="voce {{ 'on' if sel|default('') == 'u' }}" href="/utenti">Utenti</a>
+    {% endif %}
+  </aside>
+  <main class="contenuto">
+    {% if msg|default('') %}
+      <p class="avviso" role="status">{% if msg == 'salvato' %}Modifiche salvate.{% elif msg == 'ruotato' %}Documento ruotato.{% elif msg == 'gia' %}Questo file era già in archivio: è stato aperto il documento esistente, senza duplicarlo.{% else %}{{ msg }}{% endif %}</p>
+    {% endif %}
+    {% block corpo %}{% endblock %}
+  </main>
+</div>
+<script src="/static/app.js"></script>
+</body>
+</html>

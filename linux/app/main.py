@@ -1,0 +1,2021 @@
+"""Tabularium - gestore documentale per la casa."""
+import csv
+import hashlib
+import io
+import json
+import mimetypes
+import os
+import re
+import secrets
+import shutil
+import subprocess
+import tempfile
+import threading
+import time
+import unicodedata
+import urllib.request
+import base64
+import hmac
+import smtplib
+import ssl
+from email.message import EmailMessage
+import zipfile
+from contextlib import asynccontextmanager
+from datetime import date, datetime, timedelta
+from pathlib import Path
+
+import cv2
+import fitz  # PyMuPDF
+import numpy as np
+from fastapi import FastAPI, File, Form, Request, UploadFile
+from fastapi.responses import (FileResponse, JSONResponse, RedirectResponse,
+                               Response)
+from fastapi.staticfiles import StaticFiles
+from fastapi.templating import Jinja2Templates
+from PIL import Image, ImageOps
+from psycopg.rows import dict_row
+from psycopg_pool import ConnectionPool
+from starlette.background import BackgroundTask
+from starlette.middleware.sessions import SessionMiddleware
+
+DB_URL = os.environ["DATABASE_URL"]
+ARCHIVIO = Path(os.environ.get("ARCHIVIO_PATH", "/dati/archivio"))
+CACHE = Path(os.environ.get("CACHE_PATH", "/dati/cache"))
+TAB_USER = os.environ.get("TAB_USER", "admin")
+TAB_PASSWORD = os.environ["TAB_PASSWORD"]
+TAB_SECRET = os.environ["TAB_SECRET"]
+TESSERACT = os.environ.get("TESSERACT_CMD") or shutil.which("tesseract")
+SENZA_FINESTRA = getattr(subprocess, "CREATE_NO_WINDOW", 0)  # su Windows evita le finestre nere dei programmi lanciati
+VERSION = "3.0"
+# Stesso codice per Windows e Linux (dalla 3.0): la piattaforma si capisce da sola o si forza con TAB_PIATTAFORMA.
+PIATTAFORMA = os.environ.get("TAB_PIATTAFORMA") or ("Windows" if os.name == "nt" else "Linux")
+
+BASE = Path(__file__).parent
+templates = Jinja2Templates(directory=str(BASE / "templates"))
+templates.env.globals["versione"] = VERSION
+templates.env.globals["piattaforma"] = PIATTAFORMA
+# Licenza e sostegno (v1.2). Si possono cambiare anche da config.env senza toccare il codice.
+AUTORE = os.environ.get("TAB_AUTORE") or "ByMe"
+SORGENTE_URL = os.environ.get("TAB_SORGENTE_URL") or "https://github.com/tabularium2026-app/tabularium"
+DONA_URL = os.environ.get("TAB_DONA_URL") or "https://ko-fi.com/tabularium2026"  # "-" = nessun pulsante
+if DONA_URL == "-":
+    DONA_URL = ""
+templates.env.globals["autore"] = AUTORE
+templates.env.globals["sorgente_url"] = SORGENTE_URL
+templates.env.globals["dona_url"] = DONA_URL
+CONTATTO = "tabularium.2026@gmail.com"
+templates.env.globals["contatto"] = CONTATTO
+
+pool = ConnectionPool(DB_URL, min_size=1, max_size=8,
+                      kwargs={"row_factory": dict_row}, open=False)
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS families (
+    id SERIAL PRIMARY KEY,
+    name TEXT UNIQUE NOT NULL,
+    fields JSONB NOT NULL DEFAULT '[]'
+);
+CREATE TABLE IF NOT EXISTS documents (
+    id SERIAL PRIMARY KEY,
+    title TEXT NOT NULL,
+    filename TEXT NOT NULL,
+    sha256 CHAR(64) UNIQUE NOT NULL,
+    mime TEXT NOT NULL,
+    size BIGINT NOT NULL,
+    path TEXT NOT NULL,
+    family_id INT REFERENCES families(id) ON DELETE SET NULL,
+    fields JSONB NOT NULL DEFAULT '{}',
+    notes TEXT NOT NULL DEFAULT '',
+    ocr_text TEXT NOT NULL DEFAULT '',
+    doc_date DATE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    search TSVECTOR GENERATED ALWAYS AS (
+        to_tsvector('italian'::regconfig,
+            coalesce(title,'') || ' ' || coalesce(notes,'') || ' ' ||
+            coalesce(ocr_text,'') || ' ' || coalesce(filename,''))
+    ) STORED
+);
+CREATE INDEX IF NOT EXISTS documents_search_idx ON documents USING GIN (search);
+CREATE INDEX IF NOT EXISTS documents_family_idx ON documents (family_id);
+CREATE TABLE IF NOT EXISTS links (
+    a INT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+    b INT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+    note TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (a, b),
+    CHECK (a < b)
+);
+CREATE INDEX IF NOT EXISTS links_b_idx ON links (b);
+
+-- versione 2: scadenze, lettura del testo, etichette
+ALTER TABLE documents
+    ADD COLUMN IF NOT EXISTS expiry DATE,
+    ADD COLUMN IF NOT EXISTS remind_days INT NOT NULL DEFAULT 90,
+    ADD COLUMN IF NOT EXISTS expiry_auto BOOLEAN NOT NULL DEFAULT FALSE,
+    ADD COLUMN IF NOT EXISTS expiry_off BOOLEAN NOT NULL DEFAULT FALSE,
+    ADD COLUMN IF NOT EXISTS ocr_state TEXT NOT NULL DEFAULT 'todo',
+    ADD COLUMN IF NOT EXISTS doc_date_auto BOOLEAN NOT NULL DEFAULT FALSE,
+    ADD COLUMN IF NOT EXISTS ocr_note TEXT NOT NULL DEFAULT '',
+    ADD COLUMN IF NOT EXISTS ocr_ver INT NOT NULL DEFAULT 0;
+CREATE INDEX IF NOT EXISTS documents_expiry_idx ON documents (expiry);
+CREATE TABLE IF NOT EXISTS tags (
+    id SERIAL PRIMARY KEY,
+    name TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS tags_name_idx ON tags (lower(name));
+CREATE TABLE IF NOT EXISTS doc_tags (
+    doc_id INT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+    tag_id INT NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
+    PRIMARY KEY (doc_id, tag_id)
+);
+CREATE INDEX IF NOT EXISTS doc_tags_tag_idx ON doc_tags (tag_id);
+
+-- versione 2.4: avvisi sul telefono (ntfy)
+CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+
+-- versione 2.5: utenti e ruoli, versioni, cestino, posta
+CREATE TABLE IF NOT EXISTS users (
+    id SERIAL PRIMARY KEY,
+    username TEXT NOT NULL,
+    display_name TEXT NOT NULL DEFAULT '',
+    email TEXT NOT NULL DEFAULT '',
+    pw_hash TEXT NOT NULL,
+    role TEXT NOT NULL DEFAULT 'lettore' CHECK (role IN ('admin', 'redattore', 'lettore')),
+    active BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS users_username_idx ON users (lower(username));
+ALTER TABLE documents
+    ADD COLUMN IF NOT EXISTS version INT NOT NULL DEFAULT 1,
+    ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ,
+    ADD COLUMN IF NOT EXISTS deleted_by TEXT NOT NULL DEFAULT '';
+CREATE TABLE IF NOT EXISTS doc_versions (
+    id SERIAL PRIMARY KEY,
+    doc_id INT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+    n INT NOT NULL,
+    filename TEXT NOT NULL,
+    sha256 CHAR(64) NOT NULL,
+    mime TEXT NOT NULL,
+    size BIGINT NOT NULL,
+    path TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    replaced_by TEXT NOT NULL DEFAULT '',
+    note TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS doc_versions_doc_idx ON doc_versions (doc_id);
+CREATE TABLE IF NOT EXISTS mail_log (
+    id SERIAL PRIMARY KEY,
+    at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    by_user TEXT NOT NULL DEFAULT '',
+    to_addrs TEXT NOT NULL DEFAULT '',
+    subject TEXT NOT NULL DEFAULT '',
+    doc_ids INT[] NOT NULL DEFAULT '{}',
+    ok BOOLEAN NOT NULL DEFAULT TRUE,
+    error TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS notif_sent (
+    doc_id INT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+    expiry DATE NOT NULL,
+    step INT NOT NULL,
+    sent_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (doc_id, expiry, step)
+);
+"""
+
+STOP = threading.Event()
+
+
+# ---------------------------------------------------------------- scadenze
+_DATA_RE = re.compile(r"(?<!\d)(\d{1,2})\s?[./\-]\s?(\d{1,2})\s?[./\-]\s?(\d{4}|\d{2})(?!\d)")
+_CHIAVI_RE = re.compile(
+    r"sca[dc]en[zx]a|scad\b\.?|valid[oa]\s+(?:fino|sino)|validit[àa]|expiry|expires|"
+    r"expiration|valid\s+(?:until|thru|through)|date\s+of\s+expiry", re.I)
+_IDENTITA_RE = re.compile(
+    r"identit|identity|passaport|passport|patente|permesso di soggiorno|tessera sanitaria", re.I)
+
+
+def _date_nel_testo(testo: str) -> list[tuple[int, date]]:
+    trovate = []
+    for m in _DATA_RE.finditer(testo):
+        giorno, mese, anno = int(m.group(1)), int(m.group(2)), int(m.group(3))
+        if anno < 100:
+            anno += 2000
+        # errore tipico della lettura: un "1" scambiato per "4" (43.07.2026, 03.42.2036)
+        if 40 <= giorno <= 49:
+            giorno -= 30
+        if 40 <= mese <= 49:
+            mese -= 30
+        if not 1990 <= anno <= 2100:
+            continue
+        try:
+            trovate.append((m.start(), date(anno, mese, giorno)))
+        except ValueError:
+            pass
+    return trovate
+
+
+_EMISSIONE_RE = re.compile(
+    r"emissione|emesso|emessa|rilascio|rilasciat[oa]|date\s+of\s+issue|issued|issue\s+date|"
+    r"data\s+di\s+emiss", re.I)
+
+
+def trova_data_documento(testo: str, scadenza: date | None = None) -> date | None:
+    """Cerca la data di emissione/rilascio del documento. Ritorna None se non è sicura."""
+    if not testo:
+        return None
+    oggi = date.today()
+    date_trovate = [(p, d) for p, d in _date_nel_testo(testo)
+                    if d <= oggi + timedelta(days=1) and d != scadenza]
+    for k in _EMISSIONE_RE.finditer(testo):
+        for pos, d in date_trovate:
+            if k.end() <= pos <= k.end() + 100:
+                return d
+    if scadenza and _IDENTITA_RE.search(testo):
+        # parole piccole illeggibili: la data di emissione è quella che precede la scadenza
+        # di 3-10 anni (validità tipica delle tessere), non la data di nascita
+        coppie = [d for _, d in date_trovate
+                  if timedelta(days=1090) <= scadenza - d <= timedelta(days=3700)]
+        if coppie:
+            return max(coppie)
+    return None
+
+
+def trova_scadenza(testo: str) -> date | None:
+    """Cerca nel testo la data di scadenza. Ritorna None se non è sicura."""
+    if not testo:
+        return None
+    date_trovate = _date_nel_testo(testo)
+    if not date_trovate:
+        return None
+    candidate = []
+    for k in _CHIAVI_RE.finditer(testo):
+        for pos, d in date_trovate:
+            if k.end() <= pos <= k.end() + 100:
+                candidate.append(d)
+    if candidate:
+        return max(candidate)
+    if _IDENTITA_RE.search(testo):
+        # documenti d'identità senza la parola "scadenza" leggibile: prendo la data più lontana,
+        # ma solo se è futura (così non si scambiano la data di nascita o di emissione per una scadenza)
+        oggi = date.today()
+        valide = [d for _, d in date_trovate
+                  if oggi < d and d.year <= oggi.year + 30]
+        if valide:
+            return max(valide)
+    return None
+
+
+# ---------------------------------------------------------------- lettura del testo (OCR)
+OCR_VERSION = 4  # alzare quando cambia il metodo di lettura: i documenti vengono riletti da soli
+
+
+def _tesseract(png: bytes, psm: int) -> str:
+    if not TESSERACT:
+        raise RuntimeError("Il programma di lettura (Tesseract) non è stato trovato: " + (
+            "rilancia INSTALLA.BAT per ripararlo." if PIATTAFORMA == "Windows"
+            else "esegui «docker compose up -d --build» per ricostruirlo."))
+    with tempfile.TemporaryDirectory() as tmp:
+        f = Path(tmp) / "pagina.png"
+        f.write_bytes(png)
+        r = subprocess.run(
+            [TESSERACT, str(f), "stdout", "-l", "ita+eng", "--psm", str(psm)],
+            capture_output=True, text=True, timeout=240,
+            encoding="utf-8", errors="replace", creationflags=SENZA_FINESTRA)
+        return r.stdout or ""
+
+
+def _png(im: Image.Image) -> bytes:
+    buf = io.BytesIO()
+    im.save(buf, "PNG")
+    return buf.getvalue()
+
+
+def prepara_per_ocr(im: Image.Image, canale: int | None = None) -> Image.Image:
+    """Ritaglia il contenuto (una tessera su un foglio bianco), lo ingrandisce e ne aumenta il contrasto."""
+    g = im.convert("RGB").split()[canale] if canale is not None else ImageOps.grayscale(im)
+    # area non bianca: soglia sul "quasi bianco"
+    maschera = ImageOps.grayscale(im).point(lambda v: 255 if v < 243 else 0)
+    box = maschera.getbbox()
+    if box:
+        w, h = g.size
+        bw, bh = box[2] - box[0], box[3] - box[1]
+        if bw > w * 0.1 and bh > h * 0.1:  # ignora puntini e polvere
+            mx, my = int(bw * 0.04) + 4, int(bh * 0.04) + 4
+            g = g.crop((max(0, box[0] - mx), max(0, box[1] - my),
+                        min(w, box[2] + mx), min(h, box[3] + my)))
+    lato = max(g.size)
+    if lato < 2600:  # il testo piccolo si legge molto meglio ingrandito
+        f = min(5.0, 2600 / lato)
+        g = g.resize((int(g.width * f), int(g.height * f)), Image.LANCZOS)
+    elif lato > 4200:
+        f = 4200 / lato
+        g = g.resize((int(g.width * f), int(g.height * f)), Image.LANCZOS)
+    return ImageOps.autocontrast(g, cutoff=2)
+
+
+def _riconosce(testo: str) -> bool:
+    return bool(trova_scadenza(testo) or trova_data_documento(testo))
+
+
+def _completo(passi: list[str]) -> bool:
+    scad = _voto([trova_scadenza(p) for p in passi])
+    return bool(scad and _voto([trova_data_documento(p, scad) for p in passi]))
+
+
+PAROLE_CHIAVE = ("scadenza", "emissione", "repubblica", "italiana", "identit", "cognome", "nome",
+                 "nato", "cittadinanza", "statura", "validit", "expiry", "issued", "surname", "birth")
+
+
+def _punti(testo: str) -> int:
+    t = testo.lower()
+    return sum(1 for k in PAROLE_CHIAVE if k in t) + len(_date_nel_testo(testo))
+
+
+def _regioni(im: Image.Image) -> list[Image.Image]:
+    """Divide un foglio in blocchi separati da strisce bianche (es. fronte e retro di una tessera)."""
+    g = ImageOps.grayscale(im)
+    w, h = g.size
+    riga = g.point(lambda v: 255 if v < 243 else 0).resize((1, h), Image.BOX)
+    pieno = [riga.getpixel((0, y)) > 255 * 0.004 for y in range(h)]
+    blocchi, inizio, vuote = [], None, 0
+    for y, p in enumerate(pieno):
+        if p:
+            if inizio is None:
+                inizio = y
+            fine, vuote = y, 0
+        elif inizio is not None:
+            vuote += 1
+            if vuote > h * 0.10:
+                blocchi.append((inizio, fine))
+                inizio = None
+    if inizio is not None:
+        blocchi.append((inizio, fine))
+    blocchi = [b for b in blocchi if b[1] - b[0] > h * 0.08] or [(0, h)]
+    return [im.crop((0, max(0, y0 - 10), w, min(h, y1 + 10))) for y0, y1 in blocchi]
+
+
+def _orienta(reg: Image.Image) -> tuple[Image.Image, int]:
+    """Prova le rotazioni e tiene quella in cui si leggono più parole attese. Ritorna (immagine, gradi)."""
+    def prova(img, gradi):
+        r = img.rotate(gradi, expand=True) if gradi else img
+        return _punti(_tesseract(_png(prepara_per_ocr(r)), 11)), r
+    mig = (0, None)
+    punteggi = {}
+    for gradi in (0, 180):
+        p, r = prova(reg, gradi)
+        punteggi[gradi] = (p, r)
+    best = max(punteggi, key=lambda k: (punteggi[k][0], k == 0))
+    if punteggi[best][0] >= 2:
+        return punteggi[best][1], best
+    for gradi in (90, 270):
+        p, r = prova(reg, gradi)
+        punteggi[gradi] = (p, r)
+    best = max(punteggi, key=lambda k: (punteggi[k][0], k == 0))
+    if punteggi[best][0] < 2:
+        return reg, 0
+    return punteggi[best][1], best
+
+
+def _passi_regione(reg: Image.Image) -> list[str]:
+    """Più letture della stessa regione a ingrandimenti diversi (le cifre cambiano da una all'altra)."""
+    g = ImageOps.grayscale(reg)
+    box = ImageOps.grayscale(reg).point(lambda v: 255 if v < 243 else 0).getbbox()
+    if box:
+        g = g.crop(box)
+    passi = []
+    for lato in (1800, 2600, 3400):
+        f = min(5.0, lato / max(g.size))
+        x = g.resize((int(g.width * f), int(g.height * f)), Image.LANCZOS)
+        x = ImageOps.autocontrast(x, cutoff=2)
+        passi += [_tesseract(_png(x), p) for p in (6, 11, 3)]
+        if lato >= 2600 and _completo(passi):
+            break
+    return passi
+
+
+def leggi_immagine(im: Image.Image) -> tuple[list[str], str]:
+    """Legge un'immagine: separa i blocchi, raddrizza ciascuno e lo legge con più tentativi."""
+    passi, nota = [], ""
+    for reg in _regioni(im):
+        reg2, gradi = _orienta(reg)
+        if gradi:
+            giro = (360 - gradi) % 360
+            nota = nota or (f"Il documento sembra girato: l'ho letto ruotandolo di {gradi} gradi. "
+                            f"Per sistemarlo usa «Ruota» ({giro} gradi in senso orario).")
+        passi += _passi_regione(reg2)
+    return passi, nota
+
+
+def _voto(valori: list):
+    """La data letta più volte nei diversi tentativi vince; a parità, la prima trovata."""
+    valori = [v for v in valori if v]
+    if not valori:
+        return None
+    conta: dict = {}
+    for v in valori:
+        conta[v] = conta.get(v, 0) + 1
+    return max(conta, key=lambda k: (conta[k], -valori.index(k)))
+
+
+def leggi_testo(path: Path, mime: str) -> tuple[list[str], str]:
+    """Ritorna (testi letti nei vari tentativi, nota)."""
+    passi, nota = [], ""
+    if mime == "application/pdf":
+        with fitz.open(path) as d:
+            for i, pagina in enumerate(d):
+                if i >= 10:
+                    break
+                t = pagina.get_text().strip()
+                if len(t) >= 40:  # PDF digitale: il testo c'è già
+                    passi.append(t)
+                else:
+                    r = pagina.rect
+                    zoom = min(400 / 72, 4500 / max(r.width, r.height, 1))
+                    pix = pagina.get_pixmap(matrix=fitz.Matrix(zoom, zoom))
+                    with Image.open(io.BytesIO(pix.tobytes("png"))) as im:
+                        p, n = leggi_immagine(im.convert("RGB"))
+                    passi += p
+                    nota = nota or n
+    elif mime.startswith("image/"):
+        with Image.open(path) as im:
+            im = ImageOps.exif_transpose(im).convert("RGB")
+            im.thumbnail((4500, 4500))
+            passi, nota = leggi_immagine(im)
+    return passi, nota
+
+
+def unisci_testi(passi: list[str]) -> str:
+    """Unisce i testi dei tentativi togliendo le righe ripetute."""
+    viste, righe = set(), []
+    for t in passi:
+        for r in t.replace("\x00", "").splitlines():
+            r = r.strip()
+            if r and r.lower() not in viste:
+                viste.add(r.lower())
+                righe.append(r)
+    return "\n".join(righe)
+
+
+def elabora_ocr() -> None:
+    """Lavoro in background: legge il testo dei documenti e cerca scadenza e data."""
+    while not STOP.is_set():
+        doc = None
+        try:
+            with pool.connection() as c:
+                doc = c.execute(
+                    """UPDATE documents SET ocr_state='work'
+                       WHERE id = (SELECT id FROM documents WHERE ocr_state='todo'
+                                   ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED)
+                       RETURNING id, path, mime""").fetchone()
+        except Exception:
+            doc = None
+        if not doc:
+            STOP.wait(4)
+            continue
+        stato, testo, scad, data, nota = "ok", "", None, None, ""
+        try:
+            if doc["mime"] == "application/pdf" or doc["mime"].startswith("image/"):
+                passi, nota = leggi_testo(ARCHIVIO / doc["path"], doc["mime"])
+                testo = unisci_testi(passi)
+                scad = _voto([trova_scadenza(p) for p in passi]) or trova_scadenza(testo)
+                data = _voto([trova_data_documento(p, scad) for p in passi])
+                if not testo:
+                    nota = ("Non sono riuscito a leggere nessun testo: l'immagine potrebbe essere "
+                            "troppo piccola, sfocata o scura. Prova una foto più nitida. " + nota).strip()
+                elif not scad:
+                    nota = (f"Ho letto il testo ({len(testo)} caratteri) ma non ho trovato una data "
+                            f"di scadenza: inseriscila a mano. " + nota).strip()
+            else:
+                stato = "skip"
+        except Exception as e:
+            stato = "fail"
+            nota = str(e)[:300] or "Lettura non riuscita."
+        try:
+            with pool.connection() as c:
+                c.execute("""UPDATE documents SET ocr_state=%s, ocr_note=%s, ocr_ver=%s,
+                                    ocr_text = CASE WHEN %s <> '' THEN %s ELSE ocr_text END
+                             WHERE id=%s""",
+                          (stato, nota, OCR_VERSION, testo, testo, doc["id"]))
+                if scad:
+                    c.execute(
+                        """UPDATE documents SET expiry=%s, expiry_auto=TRUE
+                           WHERE id=%s AND NOT expiry_off AND (expiry IS NULL OR expiry_auto)""",
+                        (scad, doc["id"]))
+                if data:
+                    c.execute(
+                        """UPDATE documents SET doc_date=%s, doc_date_auto=TRUE
+                           WHERE id=%s AND (doc_date IS NULL OR doc_date_auto)""",
+                        (data, doc["id"]))
+        except Exception:
+            pass
+
+
+# ---------------------------------------------------------------- avvisi sul telefono (ntfy)
+NTFY_DEFAULT = {"ntfy_on": "0", "ntfy_server": "https://ntfy.sh",
+                "ntfy_url": os.environ.get("PUBLIC_URL", ""),  # vuoto = indirizzo attuale del PC (v1.2)
+                "ntfy_hour": "8"}
+
+
+def imp_leggi(c) -> dict:
+    d = dict(NTFY_DEFAULT)
+    d.update({r["key"]: r["value"] for r in c.execute("SELECT key, value FROM settings").fetchall()})
+    if not d.get("ntfy_url"):
+        d["ntfy_url"] = indirizzo_pubblico()
+    if not d.get("ntfy_topic"):
+        d["ntfy_topic"] = "tabularium-" + secrets.token_hex(8)
+        c.execute("""INSERT INTO settings (key, value) VALUES ('ntfy_topic', %s)
+                     ON CONFLICT (key) DO NOTHING""", (d["ntfy_topic"],))
+    return d
+
+
+def imp_scrivi(c, **kv) -> None:
+    for k, v in kv.items():
+        c.execute("""INSERT INTO settings (key, value) VALUES (%s, %s)
+                     ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value""", (k, str(v)))
+
+
+def ntfy_invia(imp: dict, titolo: str, testo: str, link: str = "", urgente: bool = False) -> None:
+    """Manda un avviso al telefono. Solleva un'eccezione se il server non risponde."""
+    corpo = {"topic": imp["ntfy_topic"], "title": titolo, "message": testo,
+             "priority": 4 if urgente else 3, "tags": ["calendar"]}
+    if link:
+        corpo["click"] = link
+    req = urllib.request.Request(
+        imp["ntfy_server"].rstrip("/") + "/", data=json.dumps(corpo).encode("utf-8"),
+        headers={"Content-Type": "application/json"}, method="POST")
+    with urllib.request.urlopen(req, timeout=20) as r:
+        r.read()
+
+
+def _passi(remind_days: int) -> list[int]:
+    """Giorni mancanti in cui mandare un avviso: all'inizio del periodo, poi 30, 7, 1 giorno, e il giorno stesso."""
+    return sorted({remind_days, 30, 7, 1, 0} & set(range(0, remind_days + 1)) | {0}, reverse=True)
+
+
+def controlla_avvisi(imp: dict | None = None) -> int:
+    """Manda gli avvisi dovuti (uno per documento e per scalino). Ritorna quanti ne ha mandati."""
+    inviati = 0
+    with pool.connection() as c:
+        imp = imp or imp_leggi(c)
+        if imp.get("ntfy_on") != "1":
+            return 0
+        docs = c.execute(
+            """SELECT id, title, expiry, remind_days, (expiry - CURRENT_DATE) AS giorni
+               FROM documents WHERE deleted_at IS NULL AND expiry IS NOT NULL AND NOT expiry_off
+                     AND expiry - remind_days <= CURRENT_DATE
+                     AND expiry >= CURRENT_DATE - 30""").fetchall()
+        for d in docs:
+            g = d["giorni"]
+            passi = _passi(d["remind_days"]) if g >= 0 else [-1]
+            ora = min([p for p in passi if g <= p] or [-1]) if g >= 0 else -1
+            fatti = {r["step"] for r in c.execute(
+                "SELECT step FROM notif_sent WHERE doc_id=%s AND expiry=%s", (d["id"], d["expiry"])).fetchall()}
+            if ora in fatti:
+                continue
+            if g > 0:
+                t = f"Scade tra {g} {'giorno' if g == 1 else 'giorni'}"
+            elif g == 0:
+                t = "Scade oggi"
+            else:
+                t = f"Scaduto da {-g} {'giorno' if g == -1 else 'giorni'}"
+            try:
+                ntfy_invia(imp, t, f"{d['title']} ({d['expiry'].strftime('%d/%m/%Y')})",
+                           f"{imp['ntfy_url'].rstrip('/')}/doc/{d['id']}", urgente=g <= 7)
+            except Exception:
+                continue  # riproverà al prossimo controllo
+            # segno come fatti anche gli scalini più lontani, per non mandare avvisi a raffica
+            for p in set(passi) | {ora}:
+                if p >= ora:
+                    c.execute("""INSERT INTO notif_sent (doc_id, expiry, step) VALUES (%s,%s,%s)
+                                 ON CONFLICT DO NOTHING""", (d["id"], d["expiry"], p))
+            inviati += 1
+    return inviati
+
+
+def giro_avvisi() -> None:
+    """Lavoro in background: controlla le scadenze una volta all'ora, dalle ore impostate in poi."""
+    try:
+        from zoneinfo import ZoneInfo
+        fuso = ZoneInfo(os.environ.get("TZ_APP", "Europe/Rome"))
+    except Exception:
+        fuso = None
+    while not STOP.is_set():
+        try:
+            with pool.connection() as c:
+                imp = imp_leggi(c)
+            if int(imp.get("ntfy_hour", 8)) <= datetime.now(fuso).hour:
+                controlla_avvisi(imp)
+        except Exception:
+            pass
+        STOP.wait(900)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    ARCHIVIO.mkdir(parents=True, exist_ok=True)
+    (CACHE / "thumbs").mkdir(parents=True, exist_ok=True)
+    pool.open()
+    for _ in range(30):
+        try:
+            with pool.connection() as c:
+                c.execute(SCHEMA)
+                c.execute("UPDATE documents SET ocr_state='todo' WHERE ocr_state='work'")
+                # metodo di lettura migliorato: rilegge i documenti già letti col metodo vecchio
+                c.execute("""UPDATE documents SET ocr_state='todo' WHERE ocr_ver < %s
+                              AND ocr_state IN ('ok', 'fail')""", (OCR_VERSION,))
+            break
+        except Exception:
+            time.sleep(2)
+    try:
+        with pool.connection() as c:
+            if not c.execute("SELECT 1 FROM users LIMIT 1").fetchone():
+                c.execute("""INSERT INTO users (username, display_name, pw_hash, role)
+                             VALUES (%s, %s, %s, 'admin')""",
+                          (TAB_USER.lower(), TAB_USER.lower(), hash_pw(TAB_PASSWORD)))
+    except Exception:
+        pass
+    STOP.clear()
+    lavoro = threading.Thread(target=elabora_ocr, daemon=True)
+    lavoro.start()
+    threading.Thread(target=giro_avvisi, daemon=True).start()
+    yield
+    STOP.set()
+    pool.close()
+
+
+app = FastAPI(title="Tabularium", lifespan=lifespan)
+
+
+# ---------------------------------------------------------------- accesso e ruoli
+RUOLI = {"lettore": 1, "redattore": 2, "admin": 3}
+NOMI_RUOLO = {"admin": "Amministratore", "redattore": "Redattore", "lettore": "Lettore"}
+templates.env.globals["nomi_ruolo"] = NOMI_RUOLO
+
+
+def hash_pw(pw: str) -> str:
+    sale = os.urandom(16)
+    h = hashlib.scrypt(pw.encode(), salt=sale, n=2 ** 14, r=8, p=1, dklen=32)
+    return f"scrypt${sale.hex()}${h.hex()}"
+
+
+def check_pw(pw: str, salvata: str) -> bool:
+    try:
+        tipo, sale, h = salvata.split("$")
+        nuovo = hashlib.scrypt(pw.encode(), salt=bytes.fromhex(sale), n=2 ** 14, r=8, p=1, dklen=32)
+        return tipo == "scrypt" and hmac.compare_digest(nuovo.hex(), h)
+    except Exception:
+        return False
+
+
+def ruolo_richiesto(metodo: str, path: str) -> str:
+    """Il ruolo minimo che serve per aprire una pagina o fare un'azione."""
+    if path.startswith(("/utenti", "/avvisi", "/posta", "/famiglie")):
+        return "admin"
+    if re.search(r"/purge$|/versione/\d+/elimina$|^/cestino/svuota", path):
+        return "admin"
+    if path == "/account" or path.startswith(("/invia", "/esporta")):
+        return "lettore"
+    if metodo in ("GET", "HEAD"):
+        return "redattore" if path in ("/scansiona", "/cestino") else "lettore"
+    return "redattore"
+
+
+@app.middleware("http")
+async def richiedi_login(request: Request, call_next):
+    path = request.url.path
+    if path.startswith("/static") or path in ("/login", "/healthz", "/favicon.ico"):
+        return await call_next(request)
+    utente = None
+    uid = request.session.get("uid")
+    if uid:
+        with pool.connection() as c:
+            utente = c.execute(
+                "SELECT id, username, display_name, email, role FROM users WHERE id=%s AND active",
+                (uid,)).fetchone()
+    if not utente:
+        request.session.clear()
+        if path.startswith("/api/"):
+            return JSONResponse({"errore": "non autorizzato"}, status_code=401)
+        return RedirectResponse("/login", status_code=303)
+    request.state.utente = utente
+    if RUOLI[utente["role"]] < RUOLI[ruolo_richiesto(request.method, path)]:
+        if path.startswith("/api/"):
+            return JSONResponse({"errore": "permesso negato"}, status_code=403)
+        return templates.TemplateResponse(request, "vietato.html", ctx(request), status_code=403)
+    return await call_next(request)
+
+
+app.add_middleware(SessionMiddleware, secret_key=TAB_SECRET,
+                   max_age=60 * 60 * 24 * 30, same_site="lax")
+app.mount("/static", StaticFiles(directory=str(BASE / "static")), name="static")
+
+
+@app.get("/favicon.ico", include_in_schema=False)
+def favicon():
+    return RedirectResponse("/static/favicon.ico", status_code=301)
+
+
+@app.get("/healthz")
+def healthz():
+    return {"ok": True, "versione": VERSION, "piattaforma": PIATTAFORMA}
+
+
+@app.get("/login")
+def login_form(request: Request):
+    return templates.TemplateResponse(request, "login.html", {"errore": None})
+
+
+PROVE_LOGIN: dict[str, list[float]] = {}
+
+
+@app.post("/login")
+async def login(request: Request):
+    form = await request.form()
+    ip = request.client.host if request.client else "?"
+    adesso = time.time()
+    recenti = [t for t in PROVE_LOGIN.get(ip, []) if adesso - t < 300]
+    if len(recenti) >= 10:
+        return templates.TemplateResponse(
+            request, "login.html", {"errore": "Troppi tentativi. Riprova tra qualche minuto."},
+            status_code=429)
+    with pool.connection() as c:
+        u = c.execute("SELECT id, pw_hash FROM users WHERE lower(username)=%s AND active",
+                      (str(form.get("utente", "")).strip().lower(),)).fetchone()
+    if u and check_pw(str(form.get("password", "")), u["pw_hash"]):
+        PROVE_LOGIN.pop(ip, None)
+        request.session.clear()
+        request.session["uid"] = u["id"]
+        return RedirectResponse("/", status_code=303)
+    PROVE_LOGIN[ip] = recenti + [adesso]
+    return templates.TemplateResponse(
+        request, "login.html", {"errore": "Utente o password non corretti."},
+        status_code=401)
+
+
+@app.get("/logout")
+def logout(request: Request):
+    request.session.clear()
+    return RedirectResponse("/login", status_code=303)
+
+
+@app.get("/licenza")
+def licenza(request: Request):
+    return templates.TemplateResponse(request, "licenza.html", ctx(request, sel="acc"))
+
+
+@app.get("/account")
+def account(request: Request, msg: str = ""):
+    return templates.TemplateResponse(request, "account.html", ctx(request, msg=msg, sel="acc"))
+
+
+@app.post("/account")
+async def account_salva(request: Request):
+    form = await request.form()
+    u = request.state.utente
+    with pool.connection() as c:
+        c.execute("UPDATE users SET display_name=%s, email=%s WHERE id=%s",
+                  (str(form.get("nome", "")).strip()[:60], str(form.get("email", "")).strip()[:120], u["id"]))
+        nuova = str(form.get("nuova", ""))
+        if nuova:
+            r = c.execute("SELECT pw_hash FROM users WHERE id=%s", (u["id"],)).fetchone()
+            if not check_pw(str(form.get("vecchia", "")), r["pw_hash"]):
+                return RedirectResponse("/account?msg=La password attuale non è giusta", status_code=303)
+            if len(nuova) < 8:
+                return RedirectResponse("/account?msg=La nuova password deve avere almeno 8 caratteri", status_code=303)
+            c.execute("UPDATE users SET pw_hash=%s WHERE id=%s", (hash_pw(nuova), u["id"]))
+            return RedirectResponse("/account?msg=Password cambiata", status_code=303)
+    return RedirectResponse("/account?msg=salvato", status_code=303)
+
+
+# ---------------------------------------------------------------- utenti (solo amministratore)
+def _ultimo_admin(c, uid: int) -> bool:
+    """True se l'utente è l'unico amministratore attivo."""
+    n = c.execute("SELECT count(*) AS n FROM users WHERE role='admin' AND active AND id<>%s", (uid,)).fetchone()["n"]
+    return n == 0
+
+
+@app.get("/utenti")
+def utenti(request: Request, msg: str = ""):
+    with pool.connection() as c:
+        righe = c.execute("""SELECT id, username, display_name, email, role, active
+                             FROM users ORDER BY lower(username)""").fetchall()
+    return templates.TemplateResponse(request, "utenti.html", ctx(request, righe=righe, msg=msg, sel="u"))
+
+
+@app.post("/utenti")
+async def utente_nuovo(request: Request):
+    form = await request.form()
+    nome = str(form.get("username", "")).strip().lower()
+    pw = str(form.get("password", ""))
+    ruolo = str(form.get("role", "lettore"))
+    if not re.fullmatch(r"[a-z0-9._-]{2,30}", nome):
+        return RedirectResponse("/utenti?msg=Il nome utente può avere solo lettere minuscole, numeri, punto, trattino (da 2 a 30 caratteri)", status_code=303)
+    if len(pw) < 8 or ruolo not in RUOLI:
+        return RedirectResponse("/utenti?msg=La password deve avere almeno 8 caratteri e il ruolo deve essere valido", status_code=303)
+    with pool.connection() as c:
+        if c.execute("SELECT 1 FROM users WHERE lower(username)=%s", (nome,)).fetchone():
+            return RedirectResponse("/utenti?msg=Esiste già un utente con questo nome", status_code=303)
+        c.execute("""INSERT INTO users (username, display_name, email, pw_hash, role)
+                     VALUES (%s,%s,%s,%s,%s)""",
+                  (nome, str(form.get("display_name", "")).strip()[:60] or nome,
+                   str(form.get("email", "")).strip()[:120], hash_pw(pw), ruolo))
+    return RedirectResponse(f"/utenti?msg=Utente «{nome}» creato", status_code=303)
+
+
+@app.post("/utenti/{uid}")
+async def utente_modifica(request: Request, uid: int):
+    form = await request.form()
+    ruolo = str(form.get("role", "lettore"))
+    attivo = form.get("active") is not None
+    if ruolo not in RUOLI:
+        ruolo = "lettore"
+    with pool.connection() as c:
+        r = c.execute("SELECT id, role FROM users WHERE id=%s", (uid,)).fetchone()
+        if not r:
+            return RedirectResponse("/utenti", status_code=303)
+        if (ruolo != "admin" or not attivo) and _ultimo_admin(c, uid):
+            return RedirectResponse("/utenti?msg=Deve restare almeno un amministratore attivo", status_code=303)
+        c.execute("""UPDATE users SET display_name=%s, email=%s, role=%s, active=%s WHERE id=%s""",
+                  (str(form.get("display_name", "")).strip()[:60], str(form.get("email", "")).strip()[:120],
+                   ruolo, attivo, uid))
+        nuova = str(form.get("password", ""))
+        if nuova:
+            if len(nuova) < 8:
+                return RedirectResponse("/utenti?msg=La nuova password deve avere almeno 8 caratteri (il resto è stato salvato)", status_code=303)
+            c.execute("UPDATE users SET pw_hash=%s WHERE id=%s", (hash_pw(nuova), uid))
+    return RedirectResponse("/utenti?msg=Utente aggiornato", status_code=303)
+
+
+@app.post("/utenti/{uid}/delete")
+def utente_elimina(request: Request, uid: int):
+    with pool.connection() as c:
+        if uid == request.state.utente["id"]:
+            return RedirectResponse("/utenti?msg=Non puoi eliminare te stesso", status_code=303)
+        if _ultimo_admin(c, uid):
+            return RedirectResponse("/utenti?msg=Deve restare almeno un amministratore attivo", status_code=303)
+        c.execute("DELETE FROM users WHERE id=%s", (uid,))
+    return RedirectResponse("/utenti?msg=Utente eliminato", status_code=303)
+
+
+# ---------------------------------------------------------------- utilità
+def slug(testo: str) -> str:
+    t = unicodedata.normalize("NFKD", testo).encode("ascii", "ignore").decode()
+    return re.sub(r"[^a-z0-9]+", "_", t.lower()).strip("_") or "campo"
+
+
+def parse_campi(testo: str) -> list[dict]:
+    """'Scadenza:data, Compagnia:testo' -> lista di campi."""
+    tipi = {"testo": "text", "text": "text", "numero": "number",
+            "number": "number", "data": "date", "date": "date"}
+    campi, visti = [], set()
+    for parte in re.split(r"[,\n;]+", testo):
+        parte = parte.strip()
+        if not parte:
+            continue
+        etichetta, _, tipo = parte.partition(":")
+        etichetta = etichetta.strip()
+        chiave = slug(etichetta)
+        if not etichetta or chiave in visti:
+            continue
+        visti.add(chiave)
+        campi.append({"key": chiave, "label": etichetta,
+                      "type": tipi.get(tipo.strip().lower(), "text")})
+    return campi
+
+
+def parse_data(s: str) -> date | None:
+    try:
+        return date.fromisoformat(s.strip())
+    except ValueError:
+        return None
+
+
+def pulisci_etichette(testo: str) -> list[str]:
+    viste, nomi = set(), []
+    for parte in re.split(r"[,;\n]+", testo or ""):
+        nome = " ".join(parte.split())[:60]
+        if nome and nome.lower() not in viste:
+            viste.add(nome.lower())
+            nomi.append(nome)
+    return nomi[:30]
+
+
+def salva_etichette(c, doc_id: int, nomi: list[str]) -> None:
+    c.execute("DELETE FROM doc_tags WHERE doc_id=%s", (doc_id,))
+    for nome in nomi:
+        r = c.execute("SELECT id FROM tags WHERE lower(name)=lower(%s)", (nome,)).fetchone()
+        if not r:
+            r = c.execute("INSERT INTO tags (name) VALUES (%s) RETURNING id", (nome,)).fetchone()
+        c.execute("INSERT INTO doc_tags (doc_id, tag_id) VALUES (%s,%s) ON CONFLICT DO NOTHING",
+                  (doc_id, r["id"]))
+
+
+def thumb_path(sha: str) -> Path:
+    return CACHE / "thumbs" / f"{sha}.jpg"
+
+
+def make_thumb(sha: str, path: Path, mime: str) -> None:
+    out = thumb_path(sha)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        if mime == "application/pdf":
+            with fitz.open(path) as d:
+                pix = d[0].get_pixmap(matrix=fitz.Matrix(0.6, 0.6))
+                pix.save(str(out))
+        elif mime.startswith("image/"):
+            with Image.open(path) as im:
+                im = ImageOps.exif_transpose(im).convert("RGB")
+                im.thumbnail((400, 560))
+                im.save(out, "JPEG", quality=80)
+    except Exception:
+        pass
+
+
+def salva_file(data: bytes, filename: str, titolo: str | None = None,
+               family_id: int | None = None) -> tuple[int, bool]:
+    """Archivia un file. Ritorna (id, nuovo). Se esiste già (stesso hash) non lo duplica."""
+    sha = hashlib.sha256(data).hexdigest()
+    with pool.connection() as c:
+        riga = c.execute("SELECT id, deleted_at FROM documents WHERE sha256=%s", (sha,)).fetchone()
+        if riga:
+            if riga["deleted_at"]:
+                c.execute("UPDATE documents SET deleted_at=NULL, deleted_by='' WHERE id=%s", (riga["id"],))
+            return riga["id"], False
+        ext = Path(filename).suffix.lower()
+        adesso = datetime.now()
+        rel = f"{adesso:%Y/%m}/{sha}{ext}"
+        dest = ARCHIVIO / rel
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(data)
+        mime = mimetypes.guess_type(filename)[0] or "application/octet-stream"
+        titolo = (titolo or Path(filename).stem).strip() or "Senza titolo"
+        riga = c.execute(
+            """INSERT INTO documents (title, filename, sha256, mime, size, path, family_id)
+               VALUES (%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
+            (titolo, filename, sha, mime, len(data), rel, family_id)).fetchone()
+    make_thumb(sha, dest, mime)
+    return riga["id"], True
+
+
+def ctx(request: Request, **extra) -> dict:
+    """Dati comuni a tutte le pagine: famiglie, etichette e documenti in scadenza."""
+    with pool.connection() as c:
+        famiglie = c.execute(
+            """SELECT f.id, f.name, f.fields, count(d.id) AS n
+               FROM families f LEFT JOIN documents d ON d.family_id=f.id AND d.deleted_at IS NULL
+               GROUP BY f.id ORDER BY lower(f.name)""").fetchall()
+        tags = c.execute(
+            """SELECT t.id, t.name, count(*) AS n
+               FROM tags t JOIN doc_tags dt ON dt.tag_id=t.id
+               GROUP BY t.id ORDER BY lower(t.name)""").fetchall()
+        scad = c.execute(
+            """SELECT id, title, expiry, expiry_auto, (expiry - CURRENT_DATE) AS giorni
+               FROM documents
+               WHERE deleted_at IS NULL AND expiry IS NOT NULL AND NOT expiry_off
+                     AND expiry - remind_days <= CURRENT_DATE
+               ORDER BY expiry LIMIT 50""").fetchall()
+        n_cestino = c.execute("SELECT count(*) AS n FROM documents WHERE deleted_at IS NOT NULL").fetchone()["n"]
+    u = getattr(request.state, "utente", None)
+    liv = RUOLI.get(u["role"], 0) if u else 0
+    return {"famiglie": famiglie, "tags": tags, "in_scadenza": scad,
+            "scadenze_n": len(scad), "utente": u, "puo_scrivere": liv >= 2,
+            "e_admin": liv >= 3, "n_cestino": n_cestino, **extra}
+
+
+def tipo_icona(mime: str) -> str:
+    if mime == "application/pdf":
+        return "PDF"
+    if mime.startswith("image/"):
+        return "IMG"
+    if mime.startswith("audio/"):
+        return "AUDIO"
+    return "FILE"
+
+
+templates.env.filters["icona"] = tipo_icona
+templates.env.filters["dim"] = lambda n: (
+    f"{n/1024:.0f} KB" if n < 1024 * 1024 else f"{n/1024/1024:.1f} MB")
+
+
+# ---------------------------------------------------------------- libreria
+@app.get("/")
+def indice(request: Request, q: str = "", famiglia: str = "", etichetta: str = "",
+           msg: str = ""):
+    cond, par = ["d.deleted_at IS NULL"], []
+    if q.strip():
+        cond.append("""(d.search @@ websearch_to_tsquery('italian', %s)
+                       OR d.title ILIKE %s OR d.fields::text ILIKE %s
+                       OR EXISTS (SELECT 1 FROM doc_tags dt JOIN tags t ON t.id=dt.tag_id
+                                  WHERE dt.doc_id=d.id AND t.name ILIKE %s))""")
+        par += [q, f"%{q}%", f"%{q}%", f"%{q}%"]
+    if famiglia == "0":
+        cond.append("d.family_id IS NULL")
+    elif famiglia.isdigit():
+        cond.append("d.family_id = %s")
+        par.append(int(famiglia))
+    if etichetta.isdigit():
+        cond.append("EXISTS (SELECT 1 FROM doc_tags dt WHERE dt.doc_id=d.id AND dt.tag_id=%s)")
+        par.append(int(etichetta))
+    where = "WHERE " + " AND ".join(cond)
+    with pool.connection() as c:
+        docs = c.execute(
+            f"""SELECT d.id, d.title, d.mime, d.created_at, f.name AS famiglia,
+                       (SELECT count(*) FROM links l WHERE l.a=d.id OR l.b=d.id) AS n_link,
+                       (SELECT string_agg(t.name, ', ' ORDER BY lower(t.name))
+                          FROM doc_tags dt JOIN tags t ON t.id=dt.tag_id
+                         WHERE dt.doc_id=d.id) AS etichette
+                FROM documents d LEFT JOIN families f ON f.id=d.family_id
+                {where} ORDER BY d.created_at DESC LIMIT 500""", par).fetchall()
+        senza = c.execute("SELECT count(*) AS n FROM documents WHERE family_id IS NULL AND deleted_at IS NULL").fetchone()["n"]
+        totale = c.execute("SELECT count(*) AS n FROM documents WHERE deleted_at IS NULL").fetchone()["n"]
+    dati = ctx(request, docs=docs, q=q, sel=famiglia, sel_tag=etichetta, msg=msg,
+               senza=senza, totale=totale)
+    dati["nome_tag"] = next((t["name"] for t in dati["tags"] if str(t["id"]) == etichetta), "")
+    return templates.TemplateResponse(request, "index.html", dati)
+
+
+@app.post("/upload")
+def upload(request: Request, files: list[UploadFile] = File(...),
+           family_id: str = Form("")):
+    fam = int(family_id) if family_id.isdigit() else None
+    ids, doppi = [], 0
+    for f in files:
+        if not f.filename:
+            continue
+        i, nuovo = salva_file(f.file.read(), f.filename, family_id=fam)
+        ids.append(i)
+        doppi += 0 if nuovo else 1
+    if len(ids) == 1:
+        return RedirectResponse(f"/doc/{ids[0]}" + ("?msg=gia" if doppi else ""),
+                                status_code=303)
+    msg = f"Caricati {len(ids) - doppi} documenti"
+    if doppi:
+        msg += f", {doppi} già presenti (non duplicati)"
+    return RedirectResponse(f"/?msg={msg}", status_code=303)
+
+
+# ---------------------------------------------------------------- documento
+def carica_doc(c, doc_id: int):
+    return c.execute(
+        """SELECT d.*, f.name AS famiglia, f.fields AS defcampi
+           FROM documents d LEFT JOIN families f ON f.id=d.family_id
+           WHERE d.id=%s""", (doc_id,)).fetchone()
+
+
+@app.get("/doc/{doc_id}")
+def dettaglio(request: Request, doc_id: int, msg: str = ""):
+    with pool.connection() as c:
+        doc = carica_doc(c, doc_id)
+        if not doc or (doc["deleted_at"] and RUOLI[request.state.utente["role"]] < 2):
+            return RedirectResponse("/", status_code=303)
+        versioni = c.execute("""SELECT id, n, filename, size, created_at, replaced_by, note
+                                FROM doc_versions WHERE doc_id=%s ORDER BY n DESC""", (doc_id,)).fetchall()
+        collegati = c.execute(
+            """SELECT d.id, d.title, d.mime, l.note, f.name AS famiglia
+               FROM links l
+               JOIN documents d ON d.id = CASE WHEN l.a=%s THEN l.b ELSE l.a END
+               LEFT JOIN families f ON f.id=d.family_id
+               WHERE (l.a=%s OR l.b=%s) AND d.deleted_at IS NULL ORDER BY d.title""",
+            (doc_id, doc_id, doc_id)).fetchall()
+        etichette_doc = c.execute(
+            """SELECT coalesce(string_agg(t.name, ', ' ORDER BY lower(t.name)), '') AS s
+               FROM doc_tags dt JOIN tags t ON t.id=dt.tag_id WHERE dt.doc_id=%s""",
+            (doc_id,)).fetchone()["s"]
+    return templates.TemplateResponse(request, "doc.html", ctx(
+        request, doc=doc, collegati=collegati, msg=msg, etichette_doc=etichette_doc, versioni=versioni,
+        sel=str(doc["family_id"] or "")))
+
+
+@app.post("/doc/{doc_id}")
+async def salva_doc(request: Request, doc_id: int):
+    form = await request.form()
+    fam = str(form.get("family_id", ""))
+    fam_id = int(fam) if fam.isdigit() else None
+    data = parse_data(str(form.get("doc_date", "")))
+    scadenza = parse_data(str(form.get("expiry", "")))
+    try:
+        giorni = int(form.get("remind_days", 90))
+    except ValueError:
+        giorni = 90
+    if giorni not in (15, 30, 60, 90, 120, 180, 365):
+        giorni = 90
+    spento = form.get("expiry_off") is not None
+    with pool.connection() as c:
+        defcampi = []
+        if fam_id:
+            r = c.execute("SELECT fields FROM families WHERE id=%s", (fam_id,)).fetchone()
+            defcampi = r["fields"] if r else []
+        valori = {k["key"]: str(form.get("f_" + k["key"], "")).strip()
+                  for k in defcampi}
+        c.execute(
+            """UPDATE documents SET title=%s, family_id=%s, notes=%s, doc_date=%s,
+                      fields=%s, expiry=%s, remind_days=%s, expiry_off=%s, expiry_auto=FALSE,
+                      doc_date_auto=FALSE
+               WHERE id=%s""",
+            (str(form.get("title", "")).strip() or "Senza titolo", fam_id,
+             str(form.get("notes", "")), data, json.dumps(valori),
+             scadenza, giorni, spento, doc_id))
+        salva_etichette(c, doc_id, pulisci_etichette(str(form.get("etichette", ""))))
+    return RedirectResponse(f"/doc/{doc_id}?msg=salvato", status_code=303)
+
+
+def file_orfano(c, path: str, sha: str) -> None:
+    """Toglie dal disco un file (e la sua miniatura) solo se nessun documento o versione lo usa più."""
+    usato = c.execute("""SELECT (SELECT count(*) FROM documents WHERE path=%s) +
+                                (SELECT count(*) FROM doc_versions WHERE path=%s) AS n""", (path, path)).fetchone()["n"]
+    if not usato:
+        (ARCHIVIO / path).unlink(missing_ok=True)
+    usato = c.execute("""SELECT (SELECT count(*) FROM documents WHERE sha256=%s) +
+                                (SELECT count(*) FROM doc_versions WHERE sha256=%s) AS n""", (sha, sha)).fetchone()["n"]
+    if not usato:
+        thumb_path(sha).unlink(missing_ok=True)
+
+
+def elimina_fisicamente(c, doc_id: int) -> bool:
+    doc = c.execute("SELECT sha256, path FROM documents WHERE id=%s", (doc_id,)).fetchone()
+    if not doc:
+        return False
+    vecchie = c.execute("SELECT sha256, path FROM doc_versions WHERE doc_id=%s", (doc_id,)).fetchall()
+    c.execute("DELETE FROM documents WHERE id=%s", (doc_id,))  # versioni e collegamenti seguono
+    for f in [doc, *vecchie]:
+        file_orfano(c, f["path"], f["sha256"])
+    return True
+
+
+@app.post("/doc/{doc_id}/delete")
+def elimina(request: Request, doc_id: int):
+    """Sposta nel cestino: il documento sparisce dall'elenco ma si può ripristinare."""
+    with pool.connection() as c:
+        c.execute("""UPDATE documents SET deleted_at=now(), deleted_by=%s
+                     WHERE id=%s AND deleted_at IS NULL""",
+                  (request.state.utente["username"], doc_id))
+    return RedirectResponse("/?msg=Documento spostato nel cestino", status_code=303)
+
+
+@app.post("/doc/{doc_id}/purge")
+def elimina_definitivo(doc_id: int):
+    with pool.connection() as c:
+        elimina_fisicamente(c, doc_id)
+    return RedirectResponse("/cestino?msg=Documento eliminato per sempre", status_code=303)
+
+
+@app.get("/cestino")
+def cestino(request: Request, msg: str = ""):
+    with pool.connection() as c:
+        docs = c.execute("""SELECT d.id, d.title, d.mime, d.deleted_at, d.deleted_by, f.name AS famiglia,
+                                   (SELECT count(*) FROM doc_versions v WHERE v.doc_id=d.id) AS n_vers
+                            FROM documents d LEFT JOIN families f ON f.id=d.family_id
+                            WHERE d.deleted_at IS NOT NULL ORDER BY d.deleted_at DESC""").fetchall()
+    return templates.TemplateResponse(request, "cestino.html", ctx(request, docs=docs, msg=msg, sel="c"))
+
+
+@app.post("/cestino/{doc_id}/ripristina")
+def ripristina(doc_id: int):
+    with pool.connection() as c:
+        c.execute("UPDATE documents SET deleted_at=NULL, deleted_by='' WHERE id=%s", (doc_id,))
+    return RedirectResponse(f"/doc/{doc_id}?msg=Documento ripristinato", status_code=303)
+
+
+@app.post("/cestino/svuota")
+def svuota_cestino():
+    with pool.connection() as c:
+        ids = [r["id"] for r in c.execute("SELECT id FROM documents WHERE deleted_at IS NOT NULL").fetchall()]
+        for i in ids:
+            elimina_fisicamente(c, i)
+    return RedirectResponse(f"/cestino?msg=Cestino svuotato ({len(ids)} documenti eliminati per sempre)", status_code=303)
+
+
+# ---------------------------------------------------------------- versioni
+def _versione_da_file(c, doc, quando_per: str, nota: str = "") -> None:
+    """Mette da parte il file attuale del documento come versione precedente."""
+    c.execute("""INSERT INTO doc_versions (doc_id, n, filename, sha256, mime, size, path, created_at, replaced_by, note)
+                 VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+              (doc["id"], doc["version"], doc["filename"], doc["sha256"], doc["mime"], doc["size"],
+               doc["path"], doc["created_at"], quando_per, nota))
+
+
+@app.post("/doc/{doc_id}/sostituisci")
+def sostituisci(request: Request, doc_id: int, file: UploadFile = File(...), nota: str = Form("")):
+    """Carica un file nuovo al posto di quello attuale: il vecchio resta come versione precedente."""
+    dati = file.file.read()
+    if not dati or not file.filename:
+        return RedirectResponse(f"/doc/{doc_id}?msg=Scegli prima il file nuovo", status_code=303)
+    sha = hashlib.sha256(dati).hexdigest()
+    utente = request.state.utente["username"]
+    with pool.connection() as c:
+        doc = c.execute("SELECT * FROM documents WHERE id=%s", (doc_id,)).fetchone()
+        if not doc:
+            return RedirectResponse("/", status_code=303)
+        if sha == doc["sha256"]:
+            return RedirectResponse(f"/doc/{doc_id}?msg=Questo file è identico a quello attuale: non cambia nulla", status_code=303)
+        altro = c.execute("SELECT id FROM documents WHERE sha256=%s AND id<>%s", (sha, doc_id)).fetchone()
+        if altro:
+            return RedirectResponse(f"/doc/{doc_id}?msg=Questo file è già in archivio come un altro documento", status_code=303)
+        ext = Path(file.filename).suffix.lower()
+        rel = f"{datetime.now():%Y/%m}/{sha}{ext}"
+        dest = ARCHIVIO / rel
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(dati)
+        mime = mimetypes.guess_type(file.filename)[0] or "application/octet-stream"
+        _versione_da_file(c, doc, utente, nota.strip()[:200])
+        # le date lette in automatico restano modificabili: un documento rinnovato ne ha di nuove
+        c.execute("""UPDATE documents SET filename=%s, sha256=%s, mime=%s, size=%s, path=%s, version=version+1,
+                            created_at=now(), ocr_state='todo', ocr_text='',
+                            expiry_auto = (expiry IS NOT NULL), doc_date_auto = (doc_date IS NOT NULL)
+                     WHERE id=%s""", (Path(file.filename).name, sha, mime, len(dati), rel, doc_id))
+    make_thumb(sha, dest, mime)
+    return RedirectResponse(f"/doc/{doc_id}?msg=File sostituito: il precedente è conservato tra le versioni", status_code=303)
+
+
+@app.get("/doc/{doc_id}/versione/{vid}/file")
+def file_versione(doc_id: int, vid: int, download: int = 0):
+    with pool.connection() as c:
+        v = c.execute("SELECT filename, mime, path FROM doc_versions WHERE id=%s AND doc_id=%s", (vid, doc_id)).fetchone()
+    if not v or not (ARCHIVIO / v["path"]).exists():
+        return Response("File non trovato", status_code=404)
+    return FileResponse(ARCHIVIO / v["path"], media_type=v["mime"], filename=v["filename"],
+                        content_disposition_type="attachment" if download else "inline",
+                        headers={"Cache-Control": "private, no-cache"})
+
+
+@app.post("/doc/{doc_id}/versione/{vid}/ripristina")
+def ripristina_versione(request: Request, doc_id: int, vid: int):
+    """Rimette in uso una versione vecchia: quella attuale diventa a sua volta una versione precedente."""
+    utente = request.state.utente["username"]
+    with pool.connection() as c:
+        doc = c.execute("SELECT * FROM documents WHERE id=%s", (doc_id,)).fetchone()
+        v = c.execute("SELECT * FROM doc_versions WHERE id=%s AND doc_id=%s", (vid, doc_id)).fetchone()
+        if not doc or not v:
+            return RedirectResponse(f"/doc/{doc_id}", status_code=303)
+        altro = c.execute("SELECT id FROM documents WHERE sha256=%s AND id<>%s", (v["sha256"], doc_id)).fetchone()
+        if altro:
+            return RedirectResponse(f"/doc/{doc_id}?msg=Questa versione è identica a un altro documento già in archivio", status_code=303)
+        c.execute("DELETE FROM doc_versions WHERE id=%s", (vid,))
+        _versione_da_file(c, doc, utente, f"sostituita dal ripristino della versione {v['n']}")
+        c.execute("""UPDATE documents SET filename=%s, sha256=%s, mime=%s, size=%s, path=%s, version=%s,
+                            ocr_state='todo', ocr_text='',
+                            expiry_auto = (expiry IS NOT NULL), doc_date_auto = (doc_date IS NOT NULL)
+                     WHERE id=%s""",
+                  (v["filename"], v["sha256"], v["mime"], v["size"], v["path"],
+                   (doc["version"] + 1), doc_id))
+    p = ARCHIVIO / v["path"]
+    if p.exists() and not thumb_path(v["sha256"]).exists():
+        make_thumb(v["sha256"], p, v["mime"])
+    return RedirectResponse(f"/doc/{doc_id}?msg=Versione {v['n']} rimessa in uso", status_code=303)
+
+
+@app.post("/doc/{doc_id}/versione/{vid}/elimina")
+def elimina_versione(doc_id: int, vid: int):
+    with pool.connection() as c:
+        v = c.execute("SELECT sha256, path FROM doc_versions WHERE id=%s AND doc_id=%s", (vid, doc_id)).fetchone()
+        if v:
+            c.execute("DELETE FROM doc_versions WHERE id=%s", (vid,))
+            file_orfano(c, v["path"], v["sha256"])
+    return RedirectResponse(f"/doc/{doc_id}?msg=Versione eliminata per sempre", status_code=303)
+
+
+@app.get("/doc/{doc_id}/file")
+def scarica(doc_id: int, download: int = 0):
+    with pool.connection() as c:
+        doc = c.execute("SELECT filename, mime, path FROM documents WHERE id=%s", (doc_id,)).fetchone()
+    if not doc or not (ARCHIVIO / doc["path"]).exists():
+        return Response("File non trovato", status_code=404)
+    return FileResponse(ARCHIVIO / doc["path"], media_type=doc["mime"],
+                        filename=doc["filename"],
+                        content_disposition_type="attachment" if download else "inline",
+                        headers={"Cache-Control": "private, no-cache"})
+
+
+ICONE = {"PDF": "#9a4a3a", "IMG": "#2f6f8f", "AUDIO": "#7a5c1e", "FILE": "#5c6670"}
+
+
+@app.get("/doc/{doc_id}/thumb")
+def miniatura(doc_id: int):
+    with pool.connection() as c:
+        doc = c.execute("SELECT sha256, mime FROM documents WHERE id=%s", (doc_id,)).fetchone()
+    if not doc:
+        return Response(status_code=404)
+    p = thumb_path(doc["sha256"])
+    if p.exists():
+        return FileResponse(p, media_type="image/jpeg",
+                            headers={"Cache-Control": "private, no-cache"})
+    etichetta = tipo_icona(doc["mime"])
+    svg = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 400">'
+           f'<rect width="300" height="400" fill="#f3f1ec"/>'
+           f'<rect x="90" y="110" width="120" height="150" rx="6" fill="none" '
+           f'stroke="{ICONE[etichetta]}" stroke-width="6"/>'
+           f'<text x="150" y="205" text-anchor="middle" font-family="sans-serif" '
+           f'font-size="30" font-weight="700" fill="{ICONE[etichetta]}">{etichetta}</text></svg>')
+    return Response(svg, media_type="image/svg+xml")
+
+
+@app.get("/api/doc/{doc_id}/stato")
+def api_stato(doc_id: int):
+    with pool.connection() as c:
+        r = c.execute("SELECT ocr_state FROM documents WHERE id=%s", (doc_id,)).fetchone()
+    return {"ocr": r["ocr_state"] if r else None}
+
+
+@app.post("/doc/{doc_id}/ocr")
+def rileggi(doc_id: int):
+    with pool.connection() as c:
+        c.execute("UPDATE documents SET ocr_state='todo' WHERE id=%s", (doc_id,))
+    return RedirectResponse(f"/doc/{doc_id}?msg=Rilettura del testo avviata", status_code=303)
+
+
+# ---------------------------------------------------------------- esporta e stampa
+def nome_sicuro(testo: str) -> str:
+    t = unicodedata.normalize("NFC", testo or "")
+    t = re.sub(r"[^\w .\-]", " ", t)
+    t = re.sub(r"\s+", " ", t).strip(" .")
+    return t[:80] or "documento"
+
+
+def _ids_da_form(form) -> list[int]:
+    ids = []
+    for v in form.getlist("ids"):
+        if str(v).isdigit() and int(v) not in ids:
+            ids.append(int(v))
+    return ids[:500]
+
+
+def _doc_per_export(ids: list[int]):
+    with pool.connection() as c:
+        righe = c.execute(
+            """SELECT d.*, f.name AS famiglia, f.fields AS defcampi,
+                      (SELECT string_agg(t.name, ', ' ORDER BY lower(t.name))
+                         FROM doc_tags dt JOIN tags t ON t.id=dt.tag_id
+                        WHERE dt.doc_id=d.id) AS etichette
+               FROM documents d LEFT JOIN families f ON f.id=d.family_id
+               WHERE d.id = ANY(%s) AND d.deleted_at IS NULL""", (ids,)).fetchall()
+    per_id = {r["id"]: r for r in righe}
+    return [per_id[i] for i in ids if i in per_id]
+
+
+def _data_it(d) -> str:
+    return d.strftime("%d/%m/%Y") if d else ""
+
+
+@app.post("/esporta/zip")
+async def esporta_zip(request: Request):
+    ids = _ids_da_form(await request.form())
+    docs = _doc_per_export(ids)
+    if not docs:
+        return RedirectResponse("/?msg=Nessun documento selezionato", status_code=303)
+    tmp = tempfile.NamedTemporaryFile(suffix=".zip", delete=False)
+    tmp.close()
+    usati: set[str] = set()
+    righe_csv = [["Titolo", "Famiglia", "Etichette", "Data del documento", "Scadenza",
+                  "Campi", "Note", "File"]]
+    with zipfile.ZipFile(tmp.name, "w", zipfile.ZIP_DEFLATED) as z:
+        for d in docs:
+            sorgente = ARCHIVIO / d["path"]
+            if not sorgente.exists():
+                continue
+            base = nome_sicuro(d["title"])
+            ext = Path(d["filename"]).suffix.lower()
+            nome, n = base + ext, 2
+            while nome.lower() in usati:
+                nome = f"{base} ({n}){ext}"
+                n += 1
+            usati.add(nome.lower())
+            z.write(sorgente, nome)
+            etichette_campi = {k["key"]: k["label"] for k in (d["defcampi"] or [])}
+            campi = "; ".join(f"{etichette_campi.get(k, k)}: {v}"
+                              for k, v in (d["fields"] or {}).items() if v)
+            righe_csv.append([d["title"], d["famiglia"] or "", d["etichette"] or "",
+                              _data_it(d["doc_date"]), _data_it(d["expiry"]),
+                              campi, d["notes"] or "", nome])
+        out = io.StringIO()
+        csv.writer(out, delimiter=";").writerows(righe_csv)
+        z.writestr("elenco.csv", out.getvalue().encode("utf-8-sig"))
+    return FileResponse(tmp.name, media_type="application/zip",
+                        filename=f"Tabularium-{date.today():%Y-%m-%d}.zip",
+                        background=BackgroundTask(os.unlink, tmp.name))
+
+
+def _pdf_unico(docs) -> tuple[bytes, int]:
+    """Un solo PDF con tutti i documenti: PDF accodati, immagini su pagine A4. Audio saltato."""
+    out = fitz.open()
+    saltati = 0
+    for d in docs:
+        sorgente = ARCHIVIO / d["path"]
+        try:
+            if d["mime"] == "application/pdf":
+                with fitz.open(sorgente) as src:
+                    out.insert_pdf(src)
+            elif d["mime"].startswith("image/"):
+                with Image.open(sorgente) as im:
+                    im = ImageOps.exif_transpose(im).convert("RGB")
+                    larga = im.width > im.height
+                    pw, ph = (842, 595) if larga else (595, 842)
+                    m = 28
+                    k = min((pw - 2 * m) / im.width, (ph - 2 * m) / im.height)
+                    w, h = im.width * k, im.height * k
+                    buf = io.BytesIO()
+                    im.save(buf, "JPEG", quality=92)
+                pagina = out.new_page(width=pw, height=ph)
+                x0, y0 = (pw - w) / 2, (ph - h) / 2
+                pagina.insert_image(fitz.Rect(x0, y0, x0 + w, y0 + h), stream=buf.getvalue())
+            else:
+                saltati += 1
+        except Exception:
+            saltati += 1
+    dati = out.tobytes(garbage=3, deflate=True) if out.page_count else b""
+    out.close()
+    return dati, saltati
+
+
+@app.post("/esporta/pdf")
+async def esporta_pdf(request: Request):
+    ids = _ids_da_form(await request.form())
+    docs = _doc_per_export(ids)
+    dati, _ = _pdf_unico(docs) if docs else (b"", 0)
+    if not dati:
+        return RedirectResponse(
+            "/?msg=Nessun documento stampabile tra quelli scelti (gli audio non si stampano)",
+            status_code=303)
+    return Response(dati, media_type="application/pdf",
+                    headers={"Content-Disposition": 'inline; filename="Tabularium-stampa.pdf"',
+                             "Cache-Control": "private, no-store"})
+
+
+# ---------------------------------------------------------------- rotazione
+def ruota_bytes(data: bytes, mime: str, gradi: int) -> bytes:
+    """Ruota in senso orario di 90/180/270 gradi un PDF (tutte le pagine) o un'immagine."""
+    if mime == "application/pdf":
+        with fitz.open(stream=data, filetype="pdf") as d:
+            for pagina in d:
+                pagina.set_rotation((pagina.rotation + gradi) % 360)
+            return d.tobytes(garbage=3, deflate=True)
+    with Image.open(io.BytesIO(data)) as im:
+        fmt = im.format or "JPEG"
+        im = ImageOps.exif_transpose(im).rotate(-gradi, expand=True)
+        out = io.BytesIO()
+        if fmt == "JPEG":
+            im.convert("RGB").save(out, "JPEG", quality=95)
+        else:
+            im.save(out, fmt)
+        return out.getvalue()
+
+
+@app.post("/doc/{doc_id}/ruota")
+async def ruota(doc_id: int, request: Request):
+    form = await request.form()
+    try:
+        gradi = int(form.get("gradi", 90))
+    except ValueError:
+        gradi = 90
+    if gradi not in (90, 180, 270):
+        gradi = 90
+    with pool.connection() as c:
+        doc = c.execute("SELECT sha256, mime, path FROM documents WHERE id=%s", (doc_id,)).fetchone()
+        if not doc:
+            return RedirectResponse("/", status_code=303)
+        if not (doc["mime"] == "application/pdf" or doc["mime"].startswith("image/")):
+            return RedirectResponse(f"/doc/{doc_id}?msg=Questo tipo di file non si può ruotare", status_code=303)
+        vecchio = ARCHIVIO / doc["path"]
+        try:
+            nuovo = ruota_bytes(vecchio.read_bytes(), doc["mime"], gradi)
+        except Exception:
+            return RedirectResponse(f"/doc/{doc_id}?msg=Non sono riuscito a ruotare questo file", status_code=303)
+        sha = hashlib.sha256(nuovo).hexdigest()
+        gemello = c.execute("SELECT id FROM documents WHERE sha256=%s AND id<>%s", (sha, doc_id)).fetchone()
+        if gemello:
+            return RedirectResponse(f"/doc/{doc_id}?msg=Esiste già in archivio un documento identico a quello ruotato", status_code=303)
+        p = Path(doc["path"])
+        rel = f"{p.parent.as_posix()}/{sha}{p.suffix}"
+        dest = ARCHIVIO / rel
+        dest.write_bytes(nuovo)
+        # dopo la rotazione il testo va riletto (la scadenza si legge solo a documento dritto)
+        c.execute("UPDATE documents SET sha256=%s, size=%s, path=%s, ocr_state='todo' WHERE id=%s",
+                  (sha, len(nuovo), rel, doc_id))
+    with pool.connection() as c:
+        file_orfano(c, doc["path"], doc["sha256"])
+    make_thumb(sha, dest, doc["mime"])
+    return RedirectResponse(f"/doc/{doc_id}?msg=ruotato", status_code=303)
+
+
+# ---------------------------------------------------------------- posta (invio documenti per e-mail)
+def _flusso(n: int, nonce: bytes) -> bytes:
+    out, i = b"", 0
+    while len(out) < n:
+        out += hmac.new(TAB_SECRET.encode(), nonce + i.to_bytes(4, "big"), "sha256").digest()
+        i += 1
+    return out[:n]
+
+
+def cifra(testo: str) -> str:
+    """Nasconde la password della posta nel database (chiave = TAB_SECRET del file .env)."""
+    nonce = os.urandom(12)
+    b = testo.encode()
+    return "enc:" + base64.urlsafe_b64encode(nonce + bytes(x ^ k for x, k in zip(b, _flusso(len(b), nonce)))).decode()
+
+
+def decifra(valore: str) -> str:
+    if not valore.startswith("enc:"):
+        return valore
+    raw = base64.urlsafe_b64decode(valore[4:])
+    nonce, x = raw[:12], raw[12:]
+    return bytes(a ^ k for a, k in zip(x, _flusso(len(x), nonce))).decode()
+
+
+POSTA_BASE = {"smtp_host": "", "smtp_port": "587", "smtp_sec": "starttls", "smtp_user": "",
+              "smtp_pass": "", "smtp_from": "", "smtp_max_mb": "15"}
+
+
+def posta_leggi(c) -> dict:
+    d = dict(POSTA_BASE)
+    d.update({r["key"]: r["value"] for r in c.execute("SELECT key, value FROM settings WHERE key LIKE 'smtp_%%'").fetchall()})
+    return d
+
+
+def posta_pronta(cfg: dict) -> bool:
+    return bool(cfg["smtp_host"] and cfg["smtp_from"])
+
+
+def invia_posta(cfg: dict, a: list[str], oggetto: str, testo: str,
+                allegati: list[tuple[str, bytes, str]] | None = None, rispondi_a: str = "") -> None:
+    """Spedisce un messaggio con gli allegati. Solleva un'eccezione se qualcosa non va."""
+    m = EmailMessage()
+    m["From"] = cfg["smtp_from"]
+    m["To"] = ", ".join(a)
+    m["Subject"] = oggetto
+    if rispondi_a:
+        m["Reply-To"] = rispondi_a
+    m.set_content(testo or " ")
+    for nome, dati, mime in allegati or []:
+        tipo, _, sotto = (mime or "application/octet-stream").partition("/")
+        m.add_attachment(dati, maintype=tipo or "application", subtype=sotto or "octet-stream", filename=nome)
+    porta = int(cfg["smtp_port"] or 587)
+    ctx_tls = ssl.create_default_context()
+    if cfg["smtp_sec"] == "ssl":
+        srv = smtplib.SMTP_SSL(cfg["smtp_host"], porta, timeout=40, context=ctx_tls)
+    else:
+        srv = smtplib.SMTP(cfg["smtp_host"], porta, timeout=40)
+    with srv:
+        if cfg["smtp_sec"] == "starttls":
+            srv.starttls(context=ctx_tls)
+        if cfg["smtp_user"]:
+            srv.login(cfg["smtp_user"], decifra(cfg["smtp_pass"]))
+        srv.send_message(m)
+
+
+def indirizzi(testo: str) -> tuple[list[str], list[str]]:
+    """Separa gli indirizzi scritti dall'utente. Ritorna (validi, scartati)."""
+    buoni, cattivi = [], []
+    for x in re.split(r"[,;\s]+", testo or ""):
+        x = x.strip()
+        if not x:
+            continue
+        (buoni if re.fullmatch(r"[^@\s<>]+@[^@\s<>]+\.[A-Za-z]{2,}", x) else cattivi).append(x)
+    return buoni, cattivi
+
+
+@app.get("/posta")
+def posta(request: Request, msg: str = ""):
+    with pool.connection() as c:
+        cfg = posta_leggi(c)
+        registro = c.execute("SELECT * FROM mail_log ORDER BY id DESC LIMIT 15").fetchall()
+    cfg["ha_password"] = bool(cfg["smtp_pass"])
+    cfg["smtp_pass"] = ""
+    return templates.TemplateResponse(request, "posta.html", ctx(request, cfg=cfg, registro=registro, msg=msg, sel="p"))
+
+
+@app.post("/posta")
+async def posta_salva(request: Request):
+    form = await request.form()
+    with pool.connection() as c:
+        vecchia = posta_leggi(c)
+        pw = str(form.get("smtp_pass", ""))
+        sec = str(form.get("smtp_sec", "starttls"))
+        porta = str(form.get("smtp_port", "587")).strip()
+        mb = str(form.get("smtp_max_mb", "15")).strip()
+        imp_scrivi(c,
+            smtp_host=str(form.get("smtp_host", "")).strip(),
+            smtp_port=porta if porta.isdigit() else "587",
+            smtp_sec=sec if sec in ("ssl", "starttls", "none") else "starttls",
+            smtp_user=str(form.get("smtp_user", "")).strip(),
+            smtp_from=str(form.get("smtp_from", "")).strip(),
+            smtp_max_mb=str(max(1, min(40, int(mb)))) if mb.isdigit() else "15",
+            smtp_pass=cifra(pw) if pw else vecchia["smtp_pass"])
+        cfg = posta_leggi(c)
+    if form.get("azione") == "prova":
+        a, _ = indirizzi(str(form.get("prova_a", "")) or request.state.utente["email"])
+        if not a:
+            return RedirectResponse("/posta?msg=Scrivi un indirizzo e-mail a cui mandare la prova", status_code=303)
+        try:
+            invia_posta(cfg, a, "Prova di Tabularium", "Se leggi questo messaggio, l'invio delle e-mail funziona.")
+            return RedirectResponse("/posta?msg=E-mail di prova inviata: controlla la posta", status_code=303)
+        except Exception as e:
+            return RedirectResponse(f"/posta?msg=Invio non riuscito: {type(e).__name__}: {str(e)[:150]}", status_code=303)
+    return RedirectResponse("/posta?msg=salvato", status_code=303)
+
+
+def _allegati(docs, come_zip: bool) -> list[tuple[str, bytes, str]]:
+    elenco, usati = [], set()
+    for d in docs:
+        base = nome_sicuro(d["title"])
+        ext = Path(d["path"]).suffix
+        nome, k = base + ext, 2
+        while nome.lower() in usati:
+            nome, k = f"{base} ({k}){ext}", k + 1
+        usati.add(nome.lower())
+        elenco.append((nome, (ARCHIVIO / d["path"]).read_bytes(), d["mime"]))
+    if come_zip:
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+            for nome, dati, _ in elenco:
+                z.writestr(nome, dati)
+        return [("Documenti Tabularium.zip", buf.getvalue(), "application/zip")]
+    return elenco
+
+
+@app.post("/invia")
+async def invia(request: Request):
+    form = await request.form()
+    ids = _ids_da_form(form)
+    docs = _doc_per_export(ids)
+    if not docs:
+        return RedirectResponse("/?msg=Scegli prima almeno un documento da inviare", status_code=303)
+    u = request.state.utente
+    with pool.connection() as c:
+        cfg = posta_leggi(c)
+        recenti, visti = [], set()
+        for r in c.execute("SELECT to_addrs FROM mail_log WHERE ok ORDER BY id DESC LIMIT 60").fetchall():
+            for x in r["to_addrs"].split(", "):
+                if x and x.lower() not in visti:
+                    visti.add(x.lower())
+                    recenti.append(x)
+
+    def pagina(errore="", **v):
+        base = {"a": "", "oggetto": docs[0]["title"] if len(docs) == 1 else f"{len(docs)} documenti da Tabularium",
+                "testo": "", "zip": False}
+        base.update(v)
+        return templates.TemplateResponse(request, "invia.html", ctx(
+            request, docs=docs, pronta=posta_pronta(cfg), recenti=recenti[:20],
+            errore=errore, v=base, max_mb=cfg["smtp_max_mb"]))
+
+    if form.get("azione") != "invia":
+        return pagina()
+    a_txt, oggetto = str(form.get("a", "")), str(form.get("oggetto", "")).strip()[:200]
+    testo, come_zip = str(form.get("testo", "")), form.get("zip") is not None
+    mantieni = dict(a=a_txt, oggetto=oggetto, testo=testo, zip=come_zip)
+    a, cattivi = indirizzi(a_txt)
+    if not posta_pronta(cfg):
+        return pagina("L'invio delle e-mail non è ancora configurato: chiedi all'amministratore.", **mantieni)
+    if cattivi or not a or len(a) > 10:
+        return pagina("Controlla gli indirizzi (al massimo 10)" + (": " + ", ".join(cattivi) if cattivi else "."), **mantieni)
+    try:
+        allegati = _allegati(docs, come_zip)
+    except Exception:
+        return pagina("Non riesco a leggere uno dei file: forse è stato spostato o eliminato.", **mantieni)
+    tot = sum(len(x[1]) for x in allegati)
+    if tot > int(cfg["smtp_max_mb"]) * 1024 * 1024:
+        return pagina(f"Gli allegati pesano {tot / 1048576:.1f} MB: il limite è {cfg['smtp_max_mb']} MB. "
+                      "Scegli meno documenti, oppure invia in più messaggi.", **mantieni)
+    chi = u["display_name"] or u["username"]
+    corpo = (testo.strip() + "\n\n" if testo.strip() else "") + f"-- \nInviato da {chi} con Tabularium."
+    errore = ""
+    try:
+        invia_posta(cfg, a, oggetto or "Documenti da Tabularium", corpo, allegati, u["email"])
+    except Exception as e:
+        errore = f"{type(e).__name__}: {str(e)[:200]}"
+    with pool.connection() as c:
+        c.execute("""INSERT INTO mail_log (by_user, to_addrs, subject, doc_ids, ok, error)
+                     VALUES (%s,%s,%s,%s,%s,%s)""",
+                  (u["username"], ", ".join(a), oggetto, [d["id"] for d in docs], not errore, errore))
+    if errore:
+        return pagina("L'invio non è riuscito (" + errore + "). Controlla le impostazioni della posta o riprova.", **mantieni)
+    return RedirectResponse("/?msg=E-mail inviata a " + ", ".join(a), status_code=303)
+
+
+# ---------------------------------------------------------------- collegamenti
+@app.get("/api/docs")
+def api_docs(q: str = "", escludi: int = 0):
+    with pool.connection() as c:
+        righe = c.execute(
+            """SELECT d.id, d.title, f.name AS famiglia FROM documents d
+               LEFT JOIN families f ON f.id=d.family_id
+               WHERE d.deleted_at IS NULL AND d.id <> %s AND (%s = '' OR d.title ILIKE %s
+                     OR d.search @@ websearch_to_tsquery('italian', %s))
+               ORDER BY d.title LIMIT 15""",
+            (escludi, q, f"%{q}%", q)).fetchall()
+    return righe
+
+
+@app.post("/doc/{doc_id}/link")
+async def collega(doc_id: int, request: Request):
+    form = await request.form()
+    altro = int(form.get("altro", 0) or 0)
+    if altro and altro != doc_id:
+        a, b = sorted((doc_id, altro))
+        with pool.connection() as c:
+            c.execute("""INSERT INTO links (a,b,note) VALUES (%s,%s,%s)
+                         ON CONFLICT DO NOTHING""",
+                      (a, b, str(form.get("note", ""))))
+    return RedirectResponse(f"/doc/{doc_id}", status_code=303)
+
+
+@app.post("/doc/{doc_id}/unlink/{altro}")
+def scollega(doc_id: int, altro: int):
+    a, b = sorted((doc_id, altro))
+    with pool.connection() as c:
+        c.execute("DELETE FROM links WHERE a=%s AND b=%s", (a, b))
+    return RedirectResponse(f"/doc/{doc_id}", status_code=303)
+
+
+# ---------------------------------------------------------------- scadenze
+@app.get("/scadenze")
+def scadenze(request: Request, msg: str = ""):
+    with pool.connection() as c:
+        righe = c.execute(
+            """SELECT d.id, d.title, d.expiry, d.remind_days, d.expiry_off, d.expiry_auto,
+                      (d.expiry - CURRENT_DATE) AS giorni, f.name AS famiglia
+               FROM documents d LEFT JOIN families f ON f.id=d.family_id
+               WHERE d.expiry IS NOT NULL AND d.deleted_at IS NULL
+               ORDER BY d.expiry_off, d.expiry""").fetchall()
+    for r in righe:
+        if r["expiry_off"]:
+            r["stato"] = "off"
+        elif r["giorni"] < 0:
+            r["stato"] = "scaduto"
+        elif r["giorni"] <= r["remind_days"]:
+            r["stato"] = "presto"
+        else:
+            r["stato"] = "ok"
+    return templates.TemplateResponse(request, "scadenze.html", ctx(
+        request, righe=righe, msg=msg, sel="s"))
+
+
+# ---------------------------------------------------------------- avvisi
+def indirizzo_pubblico(request: Request | None = None) -> str:
+    """Indirizzo da usare dal telefono: PUBLIC_URL se impostato, altrimenti quello con cui si è aperta
+    la pagina (se non è il computer stesso), altrimenti l'IP del PC nella rete di casa (Windows)."""
+    if os.environ.get("PUBLIC_URL"):
+        return os.environ["PUBLIC_URL"].rstrip("/")
+    if request is not None:
+        host = request.url.hostname or ""
+        if host and host not in ("localhost", "127.0.0.1", "::1"):
+            return str(request.base_url).rstrip("/")
+    return f"http://{_ip_locale()}:{os.environ.get('TAB_PORT', '8080')}"
+
+
+def _ip_locale() -> str:
+    """Indirizzo del PC nella rete di casa (quello da usare dal telefono)."""
+    import socket
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sk:
+            sk.connect(("10.255.255.255", 1))
+            return sk.getsockname()[0]
+    except Exception:
+        return "127.0.0.1"
+
+
+@app.get("/telefono")
+def telefono(request: Request):
+    ind = indirizzo_pubblico(request)
+    qr = ""
+    try:
+        import segno
+        buf = io.BytesIO()
+        segno.make(ind, error="m").save(buf, kind="svg", scale=6, border=2,
+                                        xmldecl=False, svgns=True, nl=False)
+        qr = buf.getvalue().decode()
+    except Exception:
+        pass
+    return templates.TemplateResponse(request, "telefono.html", ctx(
+        request, indirizzo=ind, qr=qr, sel="t"))
+
+
+@app.get("/avvisi")
+def avvisi(request: Request, msg: str = ""):
+    with pool.connection() as c:
+        imp = imp_leggi(c)
+    link = "ntfy://" + imp["ntfy_server"].split("://", 1)[-1].rstrip("/") + "/" + imp["ntfy_topic"] + "?subscribe"
+    qr = ""
+    try:
+        import segno
+        buf = io.BytesIO()
+        segno.make(imp["ntfy_topic"] if False else link, error="m").save(
+            buf, kind="svg", scale=5, border=2, xmldecl=False, svgns=True, nl=False)
+        qr = buf.getvalue().decode()
+    except Exception:
+        pass
+    return templates.TemplateResponse(request, "avvisi.html", ctx(
+        request, imp=imp, qr=qr, link=link, msg=msg, sel="a"))
+
+
+@app.post("/avvisi")
+async def avvisi_salva(request: Request):
+    form = await request.form()
+    azione = form.get("azione", "salva")
+    with pool.connection() as c:
+        imp = imp_leggi(c)
+        if azione == "nuovo":
+            imp_scrivi(c, ntfy_topic="tabularium-" + secrets.token_hex(8))
+            return RedirectResponse("/avvisi?msg=Nuovo nome creato: sul telefono devi iscriverti di nuovo.", 303)
+        ora = str(min(23, max(0, int(form.get("ora") or 8)))) if str(form.get("ora", "8")).isdigit() else "8"
+        imp_scrivi(c, ntfy_on="1" if form.get("attivo") else "0", ntfy_hour=ora,
+                   ntfy_url=(form.get("indirizzo") or imp["ntfy_url"]).strip(),
+                   ntfy_server=(form.get("server") or imp["ntfy_server"]).strip())
+        imp = imp_leggi(c)
+    if azione == "prova":
+        try:
+            ntfy_invia(imp, "Prova di Tabularium", "Se vedi questo messaggio, gli avvisi funzionano.", imp["ntfy_url"])
+            return RedirectResponse("/avvisi?msg=Messaggio di prova inviato: guarda il telefono.", 303)
+        except Exception as e:
+            return RedirectResponse(f"/avvisi?msg=Non sono riuscito a inviare il messaggio ({type(e).__name__}). "
+                                    "Controlla che il server abbia internet.", 303)
+    if azione == "ora":
+        n = controlla_avvisi(imp)
+        return RedirectResponse(f"/avvisi?msg=Controllo fatto: {n} avvisi inviati.", 303)
+    return RedirectResponse("/avvisi?msg=salvato", 303)
+
+
+# ---------------------------------------------------------------- famiglie
+@app.get("/famiglie")
+def famiglie(request: Request, msg: str = ""):
+    return templates.TemplateResponse(request, "famiglie.html", ctx(request, msg=msg, sel="f"))
+
+
+@app.post("/famiglie")
+async def nuova_famiglia(request: Request):
+    form = await request.form()
+    nome = str(form.get("nome", "")).strip()
+    if nome:
+        with pool.connection() as c:
+            c.execute("""INSERT INTO families (name, fields) VALUES (%s,%s)
+                         ON CONFLICT (name) DO UPDATE SET fields=EXCLUDED.fields""",
+                      (nome, json.dumps(parse_campi(str(form.get("campi", ""))))))
+    return RedirectResponse("/famiglie?msg=Famiglia salvata", status_code=303)
+
+
+@app.post("/famiglie/{fid}/delete")
+def elimina_famiglia(fid: int):
+    with pool.connection() as c:
+        c.execute("DELETE FROM families WHERE id=%s", (fid,))
+    return RedirectResponse("/famiglie?msg=Famiglia eliminata (i documenti restano)", status_code=303)
+
+
+# ---------------------------------------------------------------- scansione
+# Ritaglio del foglio "come CamScanner": si trovano i 4 angoli, si raddrizza la prospettiva
+# e si puliscono sfondo e ombre. Le funzioni sotto lavorano su immagini OpenCV (BGR).
+def _ordina_angoli(pts):
+    pts = np.array(pts, dtype="float32").reshape(4, 2)
+    somma = pts.sum(axis=1)
+    diff = np.diff(pts, axis=1).ravel()
+    # alto-sinistra, alto-destra, basso-destra, basso-sinistra
+    return np.array([pts[somma.argmin()], pts[diff.argmin()], pts[somma.argmax()], pts[diff.argmax()]], dtype="float32")
+
+
+def _leggi_bgr(dati: bytes, lato_max: int = 2400):
+    im = Image.open(io.BytesIO(dati))
+    im = ImageOps.exif_transpose(im).convert("RGB")
+    im.thumbnail((lato_max, lato_max))
+    return cv2.cvtColor(np.array(im), cv2.COLOR_RGB2BGR)
+
+
+def _trova_angoli(bgr):
+    """Cerca il foglio nella foto. Ritorna (angoli in frazioni 0-1 [4x2], trovato)."""
+    h, w = bgr.shape[:2]
+    r = 800.0 / max(h, w)
+    p = cv2.resize(bgr, None, fx=r, fy=r, interpolation=cv2.INTER_AREA) if r < 1 else bgr.copy()
+    ph, pw = p.shape[:2]
+    area_tot = float(ph * pw)
+    grigio = cv2.cvtColor(p, cv2.COLOR_BGR2GRAY)
+    sfocato = cv2.GaussianBlur(grigio, (7, 7), 0)
+    candidati = []
+
+    def da_maschera(m):
+        m = cv2.morphologyEx(m, cv2.MORPH_CLOSE, np.ones((7, 7), np.uint8), iterations=2)
+        cnts, _ = cv2.findContours(m, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        for c in sorted(cnts, key=cv2.contourArea, reverse=True)[:3]:
+            if cv2.contourArea(c) < 0.15 * area_tot:
+                break
+            hull = cv2.convexHull(c)
+            peri = cv2.arcLength(hull, True)
+            quad = None
+            for eps in (0.02, 0.03, 0.05, 0.08):
+                ap = cv2.approxPolyDP(hull, eps * peri, True)
+                if len(ap) == 4:
+                    quad = ap.reshape(4, 2).astype("float32")
+                    break
+            if quad is None:
+                quad = cv2.boxPoints(cv2.minAreaRect(hull)).astype("float32")
+            a = cv2.contourArea(quad)
+            if 0.15 * area_tot <= a <= 0.97 * area_tot:
+                # i punti devono stare dentro l'immagine (con un po' di tolleranza)
+                quad[:, 0] = np.clip(quad[:, 0], 0, pw - 1)
+                quad[:, 1] = np.clip(quad[:, 1], 0, ph - 1)
+                candidati.append((a, quad))
+
+    bordi = cv2.dilate(cv2.Canny(sfocato, 40, 120), np.ones((3, 3), np.uint8))
+    da_maschera(bordi)
+    _, otsu = cv2.threshold(sfocato, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+    da_maschera(otsu)
+    da_maschera(255 - otsu)
+    if candidati:
+        # il foglio e' di solito il quadrilatero piu' grande che non sia tutta la foto
+        a, quad = max(candidati, key=lambda t: t[0])
+        q = _ordina_angoli(quad)
+        return [[float(x) / pw, float(y) / ph] for x, y in q], True
+    m = 0.04
+    return [[m, m], [1 - m, m], [1 - m, 1 - m], [m, 1 - m]], False
+
+
+def _sfondo(canale):
+    """Stima l'illuminazione (carta + ombre) per poterla togliere."""
+    piccolo = cv2.resize(canale, None, fx=0.25, fy=0.25, interpolation=cv2.INTER_AREA)
+    k = max(15, (min(piccolo.shape[:2]) // 10) | 1)
+    piccolo = cv2.dilate(piccolo, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7)))  # toglie il testo scuro
+    piccolo = cv2.medianBlur(piccolo, k if k % 2 else k + 1)
+    return cv2.resize(piccolo, (canale.shape[1], canale.shape[0]), interpolation=cv2.INTER_LINEAR)
+
+
+def _livelli(img, nero, bianco):
+    f = (img.astype("float32") - nero) * (255.0 / max(1, bianco - nero))
+    return np.clip(f, 0, 255).astype("uint8")
+
+
+def _applica_filtro(bgr, filtro: str):
+    if filtro == "originale":
+        return bgr
+    if filtro == "colori":
+        canali = cv2.split(bgr)
+        out = [cv2.divide(c, np.maximum(_sfondo(c), 1), scale=255) for c in canali]
+        return _livelli(cv2.merge(out), 20, 235)
+    grigio = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
+    norm = cv2.divide(grigio, np.maximum(_sfondo(grigio), 1), scale=255)
+    if filtro == "grigi":
+        return _livelli(norm, 40, 235)
+    # bianco e nero "da scanner": sfondo bianco, testo nitido
+    out = _livelli(norm, 95, 205)
+    sfuma = cv2.GaussianBlur(out, (0, 0), 1.0)
+    return cv2.addWeighted(out, 1.6, sfuma, -0.6, 0)
+
+
+def _raddrizza(bgr, angoli_frazioni):
+    h, w = bgr.shape[:2]
+    q = _ordina_angoli([[x * w, y * h] for x, y in angoli_frazioni])
+    tl, tr, br, bl = q
+    larg = max(np.linalg.norm(tr - tl), np.linalg.norm(br - bl))
+    alt = max(np.linalg.norm(bl - tl), np.linalg.norm(br - tr))
+    if larg < 40 or alt < 40:
+        raise ValueError("area troppo piccola")
+    s = min(1.0, 2400.0 / max(larg, alt))
+    larg, alt = int(round(larg * s)), int(round(alt * s))
+    dst = np.array([[0, 0], [larg - 1, 0], [larg - 1, alt - 1], [0, alt - 1]], dtype="float32")
+    M = cv2.getPerspectiveTransform(q, dst)
+    return cv2.warpPerspective(bgr, M, (larg, alt), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
+
+
+@app.post("/scansiona/angoli")
+def scansiona_angoli(file: UploadFile = File(...)):
+    try:
+        bgr = _leggi_bgr(file.file.read(), 1200)
+    except Exception:
+        return JSONResponse({"errore": "Immagine non valida"}, status_code=400)
+    angoli, trovato = _trova_angoli(bgr)
+    return {"angoli": angoli, "trovato": trovato}
+
+
+@app.post("/scansiona/ritaglia")
+def scansiona_ritaglia(file: UploadFile = File(...), angoli: str = Form(...), filtro: str = Form("bn")):
+    try:
+        bgr = _leggi_bgr(file.file.read())
+        ang = json.loads(angoli)
+        ang = [[min(1.0, max(0.0, float(x))), min(1.0, max(0.0, float(y)))] for x, y in ang]
+        if len(ang) != 4:
+            raise ValueError("servono 4 angoli")
+        out = _raddrizza(bgr, ang)
+    except Exception:
+        return JSONResponse({"errore": "Non riesco a ritagliare: controlla i quattro punti"}, status_code=400)
+    filtro = {"bn": "bn", "grigi": "grigi", "colori": "colori"}.get(filtro, "originale")
+    out = _applica_filtro(out, filtro)
+    ok, buf = cv2.imencode(".jpg", out, [cv2.IMWRITE_JPEG_QUALITY, 85])
+    return Response(buf.tobytes(), media_type="image/jpeg")
+@app.get("/scansiona")
+def scansiona(request: Request):
+    return templates.TemplateResponse(request, "scan.html", ctx(request, sel="scan"))
+
+
+@app.post("/scansiona")
+def scansiona_invia(files: list[UploadFile] = File(...), titolo: str = Form(""),
+                    family_id: str = Form("")):
+    pagine = []
+    for f in files:
+        try:
+            im = Image.open(io.BytesIO(f.file.read()))
+            im = ImageOps.exif_transpose(im).convert("RGB")
+            im.thumbnail((2400, 2400))
+            pagine.append(im)
+        except Exception:
+            continue
+    if not pagine:
+        return JSONResponse({"errore": "Nessuna immagine valida"}, status_code=400)
+    buf = io.BytesIO()
+    pagine[0].save(buf, "PDF", save_all=True, append_images=pagine[1:], resolution=200)
+    titolo = titolo.strip() or f"Scansione {datetime.now():%d-%m-%Y %H:%M}"
+    fam = int(family_id) if family_id.isdigit() else None
+    doc_id, _ = salva_file(buf.getvalue(), slug(titolo) + ".pdf", titolo, fam)
+    return {"id": doc_id, "pagine": len(pagine)}

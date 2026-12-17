@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% block title %}Utenti - Tabularium{% endblock %}
+{% block corpo %}
+<h1>Utenti</h1>
+<p class="meta">Decidi chi può entrare in Tabularium e cosa può fare.</p>
+<table class="tab ruoli">
+  <thead><tr><th>Ruolo</th><th>Cosa può fare</th></tr></thead>
+  <tbody>
+    <tr><td><strong>Amministratore</strong></td><td>Tutto: utenti, famiglie, avvisi e posta, eliminare per sempre documenti e vecchie versioni, svuotare il cestino.</td></tr>
+    <tr><td><strong>Redattore</strong></td><td>Cercare, caricare, scansionare, modificare le schede, sostituire un file (il vecchio resta come versione), spostare nel cestino, stampare e inviare per e-mail.</td></tr>
+    <tr><td><strong>Lettore</strong></td><td>Cercare, aprire, stampare e inviare per e-mail. Non può cambiare nulla.</td></tr>
+  </tbody>
+</table>
+
+<h2>Persone con accesso</h2>
+{% for r in righe %}
+<form method="post" action="/utenti/{{ r.id }}" class="riquadro utente {{ 'spento' if not r.active }}">
+  <h3>{{ r.username }}{% if r.id == utente.id %} <span class="meta">(sei tu)</span>{% endif %}{% if not r.active %} <span class="meta">· accesso disattivato</span>{% endif %}</h3>
+  <div class="griglia-form">
+    <label>Nome <input type="text" name="display_name" value="{{ r.display_name }}"></label>
+    <label>E-mail <input type="email" name="email" value="{{ r.email }}"></label>
+    <label>Ruolo
+      <select name="role">
+        {% for k in ['admin', 'redattore', 'lettore'] %}<option value="{{ k }}" {{ 'selected' if r.role == k }}>{{ nomi_ruolo[k] }}</option>{% endfor %}
+      </select></label>
+    <label>Nuova password (solo se vuoi cambiarla) <input type="password" name="password" autocomplete="new-password"></label>
+  </div>
+  <label class="riga"><input type="checkbox" name="active" {{ 'checked' if r.active }}> Può entrare in Tabularium</label>
+  <div class="azioni">
+    <button class="btn piccolo" type="submit">Salva</button>
+    {% if r.id != utente.id %}
+    <button class="btn pericolo piccolo" type="submit" formaction="/utenti/{{ r.id }}/delete" formnovalidate
+            onclick="return confirm('Eliminare l\'utente {{ r.username }}? I documenti che ha caricato restano in archivio.');">Elimina utente</button>
+    {% endif %}
+  </div>
+</form>
+{% endfor %}
+
+<form method="post" action="/utenti" class="riquadro">
+  <h2>Aggiungere una persona</h2>
+  <div class="griglia-form">
+    <label>Nome utente (minuscole, senza spazi) <input type="text" name="username" required pattern="[a-z0-9._-]{2,30}" autocomplete="off"></label>
+    <label>Nome da mostrare <input type="text" name="display_name"></label>
+    <label>E-mail <input type="email" name="email"></label>
+    <label>Password (almeno 8 caratteri) <input type="password" name="password" required minlength="8" autocomplete="new-password"></label>
+    <label>Ruolo
+      <select name="role"><option value="lettore">Lettore</option><option value="redattore">Redattore</option><option value="admin">Amministratore</option></select></label>
+  </div>
+  <button class="btn" type="submit">Crea utente</button>
+  <p class="meta">Comunica la password di persona e chiedi di cambiarla da «Il mio account».</p>
+</form>
+{% endblock %}

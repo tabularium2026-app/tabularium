@@ -1,0 +1,263 @@
+{% extends "base.html" %}
+{% block title %}Scansiona - Tabularium{% endblock %}
+{% block corpo %}
+<h1>Scansiona un documento</h1>
+<p class="meta">Fotografa una pagina alla volta: Tabularium cerca il foglio, lo raddrizza e toglie lo sfondo, come una scansione. Poi riordina se serve e salva: tutte le pagine diventano un unico PDF.</p>
+
+<div class="azioni">
+  <label class="btn" for="scatta">Scatta una pagina</label>
+  <input class="nascosto" id="scatta" type="file" accept="image/*" capture="environment">
+  <label class="btn vuoto" for="galleria">Scegli dalla galleria</label>
+  <input class="nascosto" id="galleria" type="file" accept="image/*" multiple>
+</div>
+
+
+<div id="editor" class="editor nascosto">
+  <p class="meta" id="ed-info">Cerco il foglio…</p>
+  <canvas id="ed-canvas"></canvas>
+  <p class="meta">Trascina i quattro punti sui bordi del foglio.</p>
+  <div class="azioni">
+    <button type="button" class="btn vuoto piccolo" id="ed-rileva">Cerca di nuovo il foglio</button>
+    <button type="button" class="btn vuoto piccolo" id="ed-tutta">Tutta la foto</button>
+  </div>
+  <div class="filtri" role="radiogroup" aria-label="Aspetto della pagina">
+    <label><input type="radio" name="filtro" value="bn" checked> Bianco e nero pulito</label>
+    <label><input type="radio" name="filtro" value="grigi"> Grigi</label>
+    <label><input type="radio" name="filtro" value="colori"> Colori</label>
+  </div>
+  <div class="azioni">
+    <button type="button" class="btn" id="ed-ok">Ritaglia e aggiungi</button>
+    <button type="button" class="btn vuoto" id="ed-salta">Usa la foto intera</button>
+    <button type="button" class="btn vuoto" id="ed-annulla">Scarta la foto</button>
+  </div>
+  <p class="errore" id="ed-err" role="alert"></p>
+</div>
+
+<ul class="pagine" id="pagine"></ul>
+
+<form id="invio" class="nascosto" style="max-width:420px">
+  <label class="campo">Titolo<input id="titolo" placeholder="Per esempio: Polizza auto 2026"></label>
+  <label class="campo">Famiglia
+    <select id="famiglia">
+      <option value="">Senza famiglia</option>
+      {% for f in famiglie %}<option value="{{ f.id }}">{{ f.name }}</option>{% endfor %}
+    </select>
+  </label>
+  <button class="btn" id="salva" type="submit">Salva come PDF</button>
+  <p class="errore" id="errore" role="alert"></p>
+</form>
+
+<script>
+(function () {
+  var pagine = [];
+  var lista = document.getElementById('pagine');
+  var invio = document.getElementById('invio');
+
+  function disegna() {
+    lista.textContent = '';
+    pagine.forEach(function (p, i) {
+      var li = document.createElement('li');
+      var img = document.createElement('img');
+      img.src = p.url; img.alt = 'Pagina ' + (i + 1);
+      var cmd = document.createElement('div'); cmd.className = 'cmd';
+      function b(txt, titolo, fn, dis) {
+        var x = document.createElement('button');
+        x.type = 'button'; x.className = 'btn vuoto piccolo'; x.textContent = txt; x.title = titolo;
+        x.disabled = !!dis; x.onclick = fn; return x;
+      }
+      cmd.append(
+        b('✂', 'Modifica il ritaglio', function () { var q = pagine[i]; q.indice = i; apriEditor(q, !!q.ang); }, !p.orig),
+        b('↺', 'Ruota a sinistra', function () { ruota(i, -1); }),
+        b('↻', 'Ruota a destra', function () { ruota(i, 1); }),
+        b('◀', 'Sposta prima', function () { pagine.splice(i - 1, 0, pagine.splice(i, 1)[0]); disegna(); }, i === 0),
+        b('✕', 'Rimuovi', function () { pagine.splice(i, 1); disegna(); }),
+        b('▶', 'Sposta dopo', function () { pagine.splice(i + 1, 0, pagine.splice(i, 1)[0]); disegna(); }, i === pagine.length - 1)
+      );
+      var n = document.createElement('div'); n.className = 'meta'; n.textContent = 'Pagina ' + (i + 1);
+      li.append(img, n, cmd); lista.append(li);
+    });
+    invio.classList.toggle('nascosto', pagine.length === 0);
+  }
+  // Copia subito la foto in memoria (e la rimpicciolisce): così non dipende più dal file della fotocamera,
+  // che su alcuni telefoni sparisce prima del salvataggio e fa fallire l'invio.
+  async function prepara(f) {
+    try {
+      var bmp = await createImageBitmap(f);
+      var s = Math.min(1, 2400 / Math.max(bmp.width, bmp.height));
+      var c = document.createElement('canvas');
+      c.width = Math.round(bmp.width * s); c.height = Math.round(bmp.height * s);
+      c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+      if (bmp.close) bmp.close();
+      var blob = await new Promise(function (ok) { c.toBlob(ok, 'image/jpeg', 0.88); });
+      if (blob && blob.size > 0) return blob;
+    } catch (e) { /* si usa la copia semplice qui sotto */ }
+    return new Blob([await f.arrayBuffer()], { type: f.type || 'image/jpeg' });
+  }
+  // ---------- editor dei quattro angoli ----------
+  var ed = document.getElementById('editor'), cv = document.getElementById('ed-canvas');
+  var edInfo = document.getElementById('ed-info'), edErr = document.getElementById('ed-err');
+  var coda = [], cur = null, img = null, ang = [], trascina = -1;
+
+  function filtroScelto() { return document.querySelector('input[name=filtro]:checked').value; }
+  function tutta() { var m = 0.03; ang = [[m, m], [1 - m, m], [1 - m, 1 - m], [m, 1 - m]]; disegnaEd(); }
+  function disegnaEd() {
+    if (!img) return;
+    var larg = Math.min(ed.clientWidth || 360, 560), dpr = window.devicePixelRatio || 1;
+    var alt = Math.round(larg * img.height / img.width);
+    cv.style.width = larg + 'px'; cv.style.height = alt + 'px';
+    cv.width = Math.round(larg * dpr); cv.height = Math.round(alt * dpr);
+    var c = cv.getContext('2d'); c.setTransform(dpr, 0, 0, dpr, 0, 0);
+    c.drawImage(img, 0, 0, larg, alt);
+    var pt = ang.map(function (a) { return [a[0] * larg, a[1] * alt]; });
+    c.save(); c.fillStyle = 'rgba(0,0,0,.45)'; c.beginPath(); c.rect(0, 0, larg, alt);
+    c.moveTo(pt[0][0], pt[0][1]); pt.slice(1).forEach(function (p) { c.lineTo(p[0], p[1]); }); c.closePath();
+    c.fill('evenodd'); c.restore();
+    c.lineWidth = 2.5; c.strokeStyle = '#2f9e8f'; c.beginPath(); c.moveTo(pt[0][0], pt[0][1]);
+    pt.slice(1).forEach(function (p) { c.lineTo(p[0], p[1]); }); c.closePath(); c.stroke();
+    pt.forEach(function (p) {
+      c.beginPath(); c.arc(p[0], p[1], 13, 0, 7); c.fillStyle = 'rgba(255,255,255,.85)'; c.fill();
+      c.lineWidth = 3; c.strokeStyle = '#2f9e8f'; c.stroke();
+    });
+  }
+  function posiz(e) {
+    var r = cv.getBoundingClientRect();
+    return [Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), Math.min(1, Math.max(0, (e.clientY - r.top) / r.height))];
+  }
+  cv.addEventListener('pointerdown', function (e) {
+    var p = posiz(e), r = cv.getBoundingClientRect(), best = -1, bd = 1e9;
+    ang.forEach(function (a, i) {
+      var d = Math.hypot((a[0] - p[0]) * r.width, (a[1] - p[1]) * r.height);
+      if (d < bd) { bd = d; best = i; }
+    });
+    if (bd < 48) { trascina = best; cv.setPointerCapture(e.pointerId); e.preventDefault(); }
+  });
+  cv.addEventListener('pointermove', function (e) { if (trascina >= 0) { ang[trascina] = posiz(e); disegnaEd(); e.preventDefault(); } });
+  function fineTrascina() { trascina = -1; }
+  cv.addEventListener('pointerup', fineTrascina); cv.addEventListener('pointercancel', fineTrascina);
+
+  async function cercaAngoli() {
+    edInfo.textContent = 'Cerco il foglio…'; edErr.textContent = '';
+    try {
+      var fd = new FormData(); fd.append('file', cur.orig, 'foto.jpg');
+      var r = await fetch('/scansiona/angoli', { method: 'POST', body: fd });
+      var j = await r.json();
+      ang = j.angoli;
+      edInfo.textContent = j.trovato ? 'Ho trovato il foglio. Controlla i punti e, se serve, correggili.' : 'Non sono riuscito a trovare il foglio: sposta tu i quattro punti.';
+    } catch (x) {
+      tutta(); edInfo.textContent = 'Non riesco a cercare il foglio: sposta tu i quattro punti.';
+    }
+    disegnaEd();
+  }
+  function caricaImg(blob) {
+    return new Promise(function (ok, ko) {
+      var i = new Image(); i.onload = function () { ok(i); }; i.onerror = ko; i.src = URL.createObjectURL(blob);
+    });
+  }
+  async function apriEditor(p, riapri) {
+    cur = p; edErr.textContent = '';
+    img = await caricaImg(p.orig);
+    ed.classList.remove('nascosto'); document.getElementById('pagine').classList.add('nascosto');
+    invio.classList.add('nascosto');
+    document.querySelector('.azioni').classList.add('nascosto');
+    if (riapri && p.ang) {
+      ang = p.ang.map(function (a) { return a.slice(); });
+      document.querySelector('input[name=filtro][value=' + p.filtro + ']').checked = true;
+      edInfo.textContent = 'Modifica i punti o l\'aspetto e premi «Ritaglia e aggiungi».'; disegnaEd();
+    } else { ang = [[.1, .1], [.9, .1], [.9, .9], [.1, .9]]; disegnaEd(); await cercaAngoli(); }
+    ed.scrollIntoView({ block: 'start' });
+  }
+  function chiudiEditor() {
+    ed.classList.add('nascosto'); document.getElementById('pagine').classList.remove('nascosto');
+    document.querySelector('.azioni').classList.remove('nascosto'); cur = null; img = null;
+    disegna(); prossimo();
+  }
+  function prossimo() {
+    if (cur || !coda.length) return;
+    apriEditor(coda.shift(), false);
+  }
+  document.getElementById('ed-rileva').onclick = cercaAngoli;
+  document.getElementById('ed-tutta').onclick = tutta;
+  document.getElementById('ed-annulla').onclick = function () {
+    if (cur && cur.indice != null) { /* modifica di una pagina esistente: non la tocca */ }
+    else if (cur) { URL.revokeObjectURL(cur.url || ''); }
+    chiudiEditor();
+  };
+  document.getElementById('ed-salta').onclick = function () {
+    if (cur.indice != null) { var q = pagine[cur.indice]; q.file = q.orig; q.url = URL.createObjectURL(q.orig); q.ang = null; }
+    else { cur.file = cur.orig; cur.url = URL.createObjectURL(cur.orig); cur.ang = null; pagine.push(cur); }
+    chiudiEditor();
+  };
+  document.getElementById('ed-ok').onclick = async function () {
+    var b = this; b.disabled = true; var t = b.textContent; b.textContent = 'Un attimo…'; edErr.textContent = '';
+    try {
+      var fd = new FormData(); fd.append('file', cur.orig, 'foto.jpg');
+      fd.append('angoli', JSON.stringify(ang)); fd.append('filtro', filtroScelto());
+      var r = await fetch('/scansiona/ritaglia', { method: 'POST', body: fd });
+      if (!r.ok) { var j = {}; try { j = await r.json(); } catch (e) {} throw new Error(j.errore || 'errore ' + r.status); }
+      var blob = await r.blob();
+      var dati = { file: blob, url: URL.createObjectURL(blob), ang: ang.map(function (a) { return a.slice(); }), filtro: filtroScelto() };
+      if (cur.indice != null) { Object.assign(pagine[cur.indice], dati); }
+      else { cur.file = dati.file; cur.url = dati.url; cur.ang = dati.ang; cur.filtro = dati.filtro; pagine.push(cur); }
+      chiudiEditor();
+    } catch (x) {
+      edErr.textContent = (x instanceof TypeError) ? 'La connessione con Tabularium si è interrotta: riprova.' : 'Non sono riuscito a ritagliare: ' + x.message;
+    }
+    b.disabled = false; b.textContent = t;
+  };
+
+  async function ruota(i, verso) {
+    var p = pagine[i];
+    var im = await caricaImg(p.file), c = document.createElement('canvas');
+    c.width = im.height; c.height = im.width; var x = c.getContext('2d');
+    x.translate(c.width / 2, c.height / 2); x.rotate(verso * Math.PI / 2); x.drawImage(im, -im.width / 2, -im.height / 2);
+    p.file = await new Promise(function (ok) { c.toBlob(ok, 'image/jpeg', 0.9); });
+    p.url = URL.createObjectURL(p.file); p.ang = null; disegna();
+  }
+
+  async function aggiungi(el) {
+    var files = Array.from(el.files);
+    el.value = '';
+    var err = document.getElementById('errore');
+    for (var i = 0; i < files.length; i++) {
+      try {
+        var blob = await prepara(files[i]);
+        coda.push({ orig: blob });
+      } catch (x) {
+        err.textContent = 'Non riesco a leggere una delle foto: riprova a scattarla.';
+      }
+    }
+    prossimo();
+  }
+  document.getElementById('scatta').addEventListener('change', function () { aggiungi(this); });
+  document.getElementById('galleria').addEventListener('change', function () { aggiungi(this); });
+
+  invio.addEventListener('submit', async function (e) {
+    e.preventDefault();
+    var btn = document.getElementById('salva'), err = document.getElementById('errore');
+    err.textContent = ''; btn.disabled = true; btn.textContent = 'Salvataggio in corso…';
+    var fd = new FormData();
+    pagine.forEach(function (p, i) { fd.append('files', p.file, 'pagina' + (i + 1) + '.jpg'); });
+    fd.append('titolo', document.getElementById('titolo').value);
+    fd.append('family_id', document.getElementById('famiglia').value);
+    var j = null, tent = 0;
+    while (true) {
+      tent++;
+      try {
+        var r = await fetch('/scansiona', { method: 'POST', body: fd });
+        var testo = await r.text();
+        try { j = JSON.parse(testo); } catch (e) { j = {}; }
+        if (!r.ok) throw new Error(j.errore || ('il server ha risposto con l\'errore ' + r.status));
+        location.href = '/doc/' + j.id;
+        return;
+      } catch (x) {
+        var rete = (x instanceof TypeError);
+        if (rete && tent < 3) { btn.textContent = 'Riprovo… (' + tent + ')'; await new Promise(function (ok) { setTimeout(ok, 1500); }); continue; }
+        err.textContent = 'Non sono riuscito a salvare: ' + (rete ? 'la connessione con Tabularium si è interrotta. Controlla di essere collegato al Wi-Fi di casa' : x.message) + '. Riprova.';
+        btn.disabled = false; btn.textContent = 'Salva come PDF';
+        return;
+      }
+    }
+  });
+})();
+</script>
+{% endblock %}
