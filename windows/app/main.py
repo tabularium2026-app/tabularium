@@ -46,7 +46,7 @@ TAB_PASSWORD = os.environ["TAB_PASSWORD"]
 TAB_SECRET = os.environ["TAB_SECRET"]
 TESSERACT = os.environ.get("TESSERACT_CMD") or shutil.which("tesseract")
 SENZA_FINESTRA = getattr(subprocess, "CREATE_NO_WINDOW", 0)  # su Windows evita le finestre nere dei programmi lanciati
-VERSION = "3.0.1"
+VERSION = "3.0.2"
 # Stesso codice per Windows e Linux (dalla 3.0): la piattaforma si capisce da sola o si forza con TAB_PIATTAFORMA.
 PIATTAFORMA = os.environ.get("TAB_PIATTAFORMA") or ("Windows" if os.name == "nt" else "Linux")
 
@@ -425,9 +425,19 @@ def leggi_testo(path: Path, mime: str) -> tuple[list[str], str]:
                 if i >= 10:
                     break
                 t = pagina.get_text().strip()
-                if len(t) >= 40:  # PDF digitale: il testo c'è già
+                # Quanta parte della pagina è coperta da immagini (foto, scansioni incollate)?
+                area = max(pagina.rect.width * pagina.rect.height, 1)
+                coperta = 0.0
+                for info in pagina.get_image_info():
+                    b = fitz.Rect(info["bbox"]) & pagina.rect
+                    if not b.is_empty:
+                        coperta += b.width * b.height
+                con_immagini = coperta / area >= 0.10
+                if t:
                     passi.append(t)
-                else:
+                # v3.0.1: si legge con l'OCR anche un PDF che ha un po' di testo ma il contenuto in immagini
+                # (es. «FRONTE / RETRO» scritti sopra la foto della carta d'identità).
+                if len(t) < 40 or con_immagini:
                     r = pagina.rect
                     zoom = min(400 / 72, 4500 / max(r.width, r.height, 1))
                     pix = pagina.get_pixmap(matrix=fitz.Matrix(zoom, zoom))

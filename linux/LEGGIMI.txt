@@ -1,4 +1,4 @@
-TABULARIUM 3.0.1 - LINUX
+TABULARIUM 3.0.2 - LINUX
 ========================
 L'archivio dei documenti di casa, per Ubuntu Server (consigliato dentro una macchina virtuale).
 Software libero, licenza GNU AGPL-3.0 (vedi LICENSE.txt e TERZE-PARTI.txt). Copyright (C) 2026 ByMe.
@@ -19,10 +19,10 @@ CREARE LA MACCHINA VIRTUALE (una volta sola) - i passi completi sono nel manuale
   4. Al termine entra con il tuo utente e annota l'indirizzo che compare con:  hostname -I
 
 INSTALLARE TABULARIUM
-  1. Copia Tabularium-3.0.1-Linux.zip nella VM (WinSCP, oppure  scp Tabularium-3.0.1-Linux.zip UTENTE@IP-DELLA-VM:)
+  1. Copia Tabularium-3.0.2-Linux.zip nella VM (WinSCP, oppure  scp Tabularium-3.0.2-Linux.zip UTENTE@IP-DELLA-VM:)
   2. Nella VM:
        sudo apt install -y unzip
-       unzip Tabularium-3.0.1-Linux.zip && cd tabularium
+       unzip Tabularium-3.0.2-Linux.zip && cd tabularium
   3. (Facoltativo) Se hai aggiunto un secondo disco virtuale per i dati:
        lsblk                                  # trova il disco, es. /dev/sdb
        sudo ./prepara-disco-dati.sh /dev/sdb
@@ -35,7 +35,7 @@ INSTALLARE TABULARIUM
 
 AGGIORNARE (i dati non si toccano)
   Copia il nuovo zip nella VM e, dalla cartella che lo contiene:
-       unzip -o Tabularium-3.0.1-Linux.zip
+       unzip -o Tabularium-3.0.2-Linux.zip
        cd tabularium
        docker compose up -d --build
   Il file .env, il database e i documenti in /dati restano com'erano.
@@ -69,6 +69,11 @@ HTTPS (facoltativo)
 PRIVACY
   Documenti e database restano nella VM. Gli avvisi sul telefono (se attivati) passano dal server
   pubblico ntfy.sh e contengono solo il titolo del documento e i giorni alla scadenza.
+
+NOVITA' DELLA VERSIONE 3.0.2
+  - Ricerca nel testo: ora si legge (OCR) anche il contenuto dei PDF che hanno un po' di testo
+    ma il documento vero in immagine (per esempio una carta d'identita' con scritto «FRONTE / RETRO»).
+    Per i documenti gia' caricati: aprili e premi «Rileggi il testo».
 
 NOVITA' DELLA VERSIONE 3.0.1
   - Le immagini (foto, JPG, PNG) si vedono come i PDF: riquadro scuro con barra di comandi,

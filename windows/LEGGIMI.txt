@@ -1,4 +1,4 @@
-TABULARIUM 3.0.1 - WINDOWS
+TABULARIUM 3.0.2 - WINDOWS
 ==========================
 L'archivio dei documenti di casa, per Windows 10/11.
 
@@ -33,6 +33,11 @@ FILE
 DOVE STA TUTTO
   C:\Tabularium  (dati\archivio = documenti, dati\backup = copie, log\ = registri, config.env = impostazioni)
   Database PostgreSQL come servizio "postgresql-tabularium" (porta 5433, solo dal computer stesso).
+
+NOVITA' DELLA VERSIONE 3.0.2
+  - Ricerca nel testo: ora si legge (OCR) anche il contenuto dei PDF che hanno un po' di testo
+    ma il documento vero in immagine (per esempio una carta d'identita' con scritto «FRONTE / RETRO»).
+    Per i documenti gia' caricati: aprili e premi «Rileggi il testo».
 
 NOVITA' DELLA VERSIONE 3.0.1
   - Le immagini (foto, JPG, PNG) si vedono come i PDF: riquadro scuro con barra di comandi,
