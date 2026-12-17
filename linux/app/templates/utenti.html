@@ -49,4 +49,12 @@
   <button class="btn" type="submit">Crea utente</button>
   <p class="meta">Comunica la password di persona e chiedi di cambiarla da «Il mio account».</p>
 </form>
+
+<form method="post" action="/manutenzione/rileggi" class="riquadro"
+      onsubmit="return confirm('Tabularium rileggerà il testo di tutti i PDF e le immagini. Ci vuole qualche minuto per documento: intanto si può usare normalmente. Continuare?');">
+  <h2>Rileggere tutti i documenti</h2>
+  <p class="meta">Rilegge il testo di tutti i PDF e le immagini (ricerca, scadenze, date). Utile dopo un aggiornamento che migliora la lettura. Le scadenze e le date scritte a mano non vengono toccate.</p>
+  <p class="meta">Documenti da leggere: {{ lettura.tot }}{% if lettura.in_coda %} · ancora in coda: <strong>{{ lettura.in_coda }}</strong>{% endif %}</p>
+  <button class="btn" type="submit">Rileggi tutti i documenti</button>
+</form>
 {% endblock %}

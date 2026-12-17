@@ -30,6 +30,31 @@
   {% if nome_tag %}<span>Etichetta <strong>{{ nome_tag }}</strong>: {{ docs|length }} documenti · <a href="/">mostra tutto</a></span>{% endif %}
 </div>
 
+{% if nome_tag and docs %}
+{% set con_scad = docs|selectattr('expiry')|rejectattr('expiry_off')|sort(attribute='expiry')|list %}
+<section class="persona" aria-labelledby="t-persona">
+  <h2 id="t-persona">{{ nome_tag }}</h2>
+  <p class="meta">{{ docs|length }} {{ 'documento' if docs|length == 1 else 'documenti' }}
+    {%- set fams = docs|map(attribute='famiglia')|select|unique|list %}{% if fams %} · {{ fams|join(', ') }}{% endif %}</p>
+  {% if con_scad %}
+  <table class="tab-persona">
+    <thead><tr><th>Documento</th><th>Scadenza</th><th>Stato</th></tr></thead>
+    <tbody>
+    {% for d in con_scad %}{% set st = d|stato_scadenza %}
+      <tr><td><a href="/doc/{{ d.id }}">{{ d.title }}</a></td><td>{{ d.expiry.strftime('%d/%m/%Y') }}</td>
+          <td><span class="bollino st-{{ st[0] }}" style="position:static">{{ st[1] }}</span></td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p class="meta">Nessuno di questi documenti ha una scadenza.</p>{% endif %}
+</section>
+{% endif %}
+
+{% if esempi and puo_scrivere %}
+<div class="avviso esempi">Questi sono <strong>documenti di esempio</strong> (finti), per vedere come funziona Tabularium. Quando vuoi:
+  <form method="post" action="/esempi/elimina"><button class="btn piccolo" type="submit">Elimina gli esempi</button></form></div>
+{% endif %}
+
 {% if docs %}
 <form method="post" id="selezione">
 <div class="barra-sel" role="group" aria-label="Esporta o stampa i documenti scelti">
@@ -40,17 +65,26 @@
   <button class="btn piccolo" type="submit" formaction="/esporta/pdf" formtarget="_blank" data-serve-sel title="Unisce i documenti in un solo PDF pronto da stampare">Stampa</button>
   <button class="btn piccolo" type="submit" formaction="/invia" data-serve-sel title="Invia i documenti scelti per e-mail">Invia per e-mail</button>
 </div>
-<ul class="griglia">
+<div class="vista" role="group" aria-label="Come mostrare i documenti">
+  <button type="button" class="on" data-vista="griglia" aria-pressed="true" title="Mostra le copertine">&#9638; Griglia</button>
+  <button type="button" data-vista="elenco" aria-pressed="false" title="Mostra un elenco compatto">&#9776; Elenco</button>
+</div>
+<ul class="griglia" id="documenti">
   {% for d in docs %}
+  {% set st = d|stato_scadenza %}
   <li class="cella">
     <label class="scegli" title="Scegli questo documento"><input type="checkbox" name="ids" value="{{ d.id }}" aria-label="Scegli {{ d.title }}"></label>
     <a class="scheda" href="/doc/{{ d.id }}">
-      <div class="foto">
+      <div class="foto" style="--fam: {{ d.family_id|colore_famiglia }}">
         <img src="/doc/{{ d.id }}/thumb" alt="" loading="lazy">
+        {% if st %}<span class="bollino st-{{ st[0] }}" title="{{ st[1] }}{% if d.expiry %} ({{ d.expiry.strftime('%d/%m/%Y') }}){% endif %}">{{ st[1] }}</span>{% endif %}
         {% if d.n_link %}<span class="badge" title="Documenti collegati">{{ d.n_link }}</span>{% endif %}
       </div>
-      <div class="tit">{{ d.title }}</div>
-      <div class="sub">{{ d.famiglia or 'Senza famiglia' }}{% if d.etichette %} · {{ d.etichette }}{% endif %}</div>
+      <div class="testi">
+        <div class="tit">{{ d.title }}</div>
+        <div class="sub"><span class="punto" style="background: {{ d.family_id|colore_famiglia }}"></span>{{ d.famiglia or 'Senza famiglia' }}{% if d.etichette %} · {{ d.etichette }}{% endif %}</div>
+      </div>
+      <div class="scad-el">{% if st %}<span class="bollino st-{{ st[0] }}">{{ st[1] }}</span>{% endif %}</div>
     </a>
   </li>
   {% endfor %}

@@ -53,6 +53,11 @@
       <p class="avviso" role="status">{% if msg == 'salvato' %}Modifiche salvate.{% elif msg == 'ruotato' %}Documento ruotato.{% elif msg == 'gia' %}Questo file era già in archivio: è stato aperto il documento esistente, senza duplicarlo.{% else %}{{ msg }}{% endif %}</p>
     {% endif %}
     {% block corpo %}{% endblock %}
+    <footer class="piede">
+      <span><strong>Tabularium</strong> v{{ versione }} · {{ piattaforma }}</span>
+      <span>© 2026 {{ autore }} · software libero (AGPL-3.0)</span>
+      <span><a href="/licenza">Licenza e informazioni</a>{% if dona_url %} · <a href="{{ dona_url }}" target="_blank" rel="noopener">Sostieni il progetto</a>{% endif %}</span>
+    </footer>
   </main>
 </div>
 <script src="/static/app.js"></script>

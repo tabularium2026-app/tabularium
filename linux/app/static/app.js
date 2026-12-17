@@ -33,6 +33,12 @@ document.querySelectorAll('input[data-autosubmit]').forEach(function (el) {
 document.querySelectorAll('[data-modifica]').forEach(function (b) {
   b.addEventListener('click', function () {
     document.getElementById('f-nome').value = b.dataset.nome;
+    var fid = document.getElementById('f-id');
+    if (fid) {
+      fid.value = b.dataset.id || '';
+      document.getElementById('f-vecchio').textContent = '«' + b.dataset.nome + '»';
+      document.getElementById('f-modifica').hidden = false;
+    }
     document.getElementById('f-campi').value = b.dataset.campi;
     document.getElementById('f-nome').focus();
     window.scrollTo({ top: 0 });
@@ -154,3 +160,25 @@ document.querySelectorAll('[data-visore]').forEach(function (v) {
   window.addEventListener('resize', function () { if (adatta) disegna(); });
   document.addEventListener('fullscreenchange', function () { setTimeout(function () { if (adatta) disegna(); }, 50); });
 });
+
+// v3.1: griglia o elenco (la scelta resta nel browser)
+(function () {
+  var lista = document.getElementById('documenti');
+  var gruppo = document.querySelector('.vista');
+  if (!lista || !gruppo) return;
+  function imposta(v) {
+    lista.classList.toggle('elenco', v === 'elenco');
+    gruppo.querySelectorAll('button').forEach(function (b) {
+      var on = b.dataset.vista === v;
+      b.classList.toggle('on', on); b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+  }
+  var salvata = 'griglia';
+  try { salvata = localStorage.getItem('tab-vista') || 'griglia'; } catch (e) {}
+  imposta(salvata);
+  gruppo.addEventListener('click', function (e) {
+    var b = e.target.closest('button'); if (!b) return;
+    imposta(b.dataset.vista);
+    try { localStorage.setItem('tab-vista', b.dataset.vista); } catch (e2) {}
+  });
+})();

@@ -235,3 +235,55 @@ a.versione:hover { text-decoration: underline; }
 .visore-area.trascina { cursor: grabbing; }
 .visore-tela { position: relative; margin: auto; flex: none; }
 .visore-tela img { position: absolute; left: 50%; top: 50%; max-width: none; transform-origin: center; box-shadow: 0 2px 10px rgba(0,0,0,.5); background: #fff; }
+
+/* v3.1: miniature, bollino scadenza, colore famiglia, vista elenco */
+.scheda img { object-fit: contain; object-position: center; }
+.scheda .foto { border-top: 4px solid var(--fam, #9aa3a7); }
+.bollino { position: absolute; left: 6px; bottom: 6px; padding: .05rem .45rem; border-radius: 10px;
+  font-size: .72rem; font-weight: 600; color: #fff; line-height: 1.5; max-width: calc(100% - 12px);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; box-shadow: 0 1px 3px rgba(0,0,0,.25); }
+.bollino.st-valido { background: #2e7d4f; }
+.bollino.st-presto { background: #c77a12; }
+.bollino.st-scaduto { background: #b3362a; }
+.punto { display: inline-block; width: .6rem; height: .6rem; border-radius: 50%; margin-right: .3rem; vertical-align: baseline; }
+.scad-el { display: none; }
+.vista { display: inline-flex; border: 1px solid var(--linea); border-radius: var(--raggio); overflow: hidden; margin: 0 0 .75rem; }
+.vista button { background: transparent; border: 0; padding: .25rem .7rem; font: inherit; font-size: .88rem; color: var(--tenue); cursor: pointer; }
+.vista button.on { background: var(--patina-chiara); color: var(--inchiostro); font-weight: 600; }
+.griglia.elenco { grid-template-columns: 1fr; gap: 0; border: 1px solid var(--linea); border-radius: var(--raggio); background: var(--carta); }
+.griglia.elenco .cella { border-bottom: 1px solid var(--linea); position: relative; }
+.griglia.elenco .cella:last-child { border-bottom: 0; }
+.griglia.elenco .scheda { display: grid; grid-template-columns: 48px 1fr auto; gap: .8rem; align-items: center; padding: .4rem .8rem .4rem 2.4rem; }
+.griglia.elenco .foto { width: 48px; border-top-width: 3px; }
+.griglia.elenco .foto .bollino, .griglia.elenco .foto .badge { display: none; }
+.griglia.elenco .tit { margin-top: 0; -webkit-line-clamp: 1; }
+.griglia.elenco .scad-el { display: block; }
+.griglia.elenco .scad-el .bollino { position: static; display: inline-block; }
+.griglia.elenco .scegli { top: 50%; transform: translateY(-50%); left: .6rem; }
+.persona { background: var(--carta); border: 1px solid var(--linea); border-radius: var(--raggio); padding: .9rem 1.1rem; margin-bottom: 1rem; }
+.persona h2 { margin: 0 0 .2rem; }
+.tab-persona { border-collapse: collapse; width: 100%; max-width: 44rem; font-size: .92rem; }
+.tab-persona th, .tab-persona td { text-align: left; padding: .35rem .6rem .35rem 0; border-bottom: 1px solid var(--linea); }
+.tab-persona th { font-weight: 600; color: var(--tenue); font-size: .82rem; }
+.avviso.esempi form { display: inline; margin-left: .5rem; }
+.griglia.elenco .scad-el .bollino { max-width: none; }
+.piede { margin-top: 2.5rem; padding-top: .9rem; border-top: 1px solid var(--linea); display: flex; flex-wrap: wrap;
+  gap: .3rem 1.4rem; font-size: .82rem; color: var(--tenue); }
+.piede strong { color: var(--inchiostro); font-weight: 600; }
+details.filigrana { margin-top: .6rem; }
+details.filigrana summary { cursor: pointer; color: var(--patina); font-size: .9rem; }
+.piede-login { margin: 1rem 0 0; font-size: .78rem; color: var(--tenue); text-align: center; }
+
+/* v3.1.1: riquadri leggibili anche con il tema scuro (prima avevano lo sfondo bianco fisso) */
+.riquadro { background: var(--carta); border-color: var(--linea); color: var(--inchiostro); }
+.riquadro input[type=text], .riquadro input[type=number], .riquadro input[type=email],
+.riquadro input[type=password], .riquadro select, .riquadro textarea {
+  background: var(--pietra); color: var(--inchiostro); border-color: var(--linea); }
+.nome-ntfy { background: var(--patina-chiara); color: var(--inchiostro); }
+fieldset.solo-lettura[disabled] input, fieldset.solo-lettura[disabled] select,
+fieldset.solo-lettura[disabled] textarea { background: var(--pietra); color: var(--tenue); }
+.qr svg, .qr img { background: #fff; padding: 8px; border-radius: 8px; }
+code { background: var(--patina-chiara); color: var(--inchiostro); padding: .05rem .3rem; border-radius: 4px; }
+@media (prefers-color-scheme: dark) {
+  .scegli { background: rgba(27, 34, 36, .9); }
+}

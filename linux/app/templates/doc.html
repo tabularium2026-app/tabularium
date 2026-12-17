@@ -42,6 +42,16 @@
       <input type="hidden" name="ids" value="{{ doc.id }}">
       <button class="btn vuoto piccolo" type="submit" title="Invia questo documento per e-mail">Invia per e-mail</button>
     </form>
+    {% if doc.mime == 'application/pdf' or doc.mime.startswith('image/') %}
+    <details class="filigrana">
+      <summary>Scarica una copia con filigrana</summary>
+      <form method="get" action="/doc/{{ doc.id }}/filigrana" class="azioni" style="margin-top:.5rem">
+        <input type="text" name="testo" maxlength="80" placeholder="Per esempio: Copia per il Comune di Piacenza" style="flex:1;min-width:14rem">
+        <button class="btn vuoto piccolo" type="submit">Scarica PDF</button>
+      </form>
+      <p class="meta">La scritta viene stampata in diagonale su ogni pagina e non si può togliere. Utile per le copie dei documenti d'identità da consegnare ad altri.</p>
+    </details>
+    {% endif %}
     {% if puo_scrivere and (doc.mime == 'application/pdf' or doc.mime.startswith('image/')) %}
     <div class="azioni" style="margin-top:.75rem">
       <span class="meta" style="margin:0">Ruota:</span>

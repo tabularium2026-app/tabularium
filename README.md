@@ -4,7 +4,7 @@
 
 Carte d'identità, polizze, contratti, bollette, certificati: di ogni documento si tiene una sola copia, che si ritrova in pochi secondi dal computer o dal telefono, collegati al wifi di casa. Tabularium ricorda le scadenze e avvisa sul telefono prima che un documento scada.
 
-> **Versione 3.0.2** · Windows e Linux · software libero, licenza [AGPL-3.0](LICENSE.txt) · di ByMe
+> **Versione 3.1.3** · Windows e Linux · software libero, licenza [AGPL-3.0](LICENSE.txt) · di ByMe
 
 *English: Tabularium is a self-hosted home document archive (Windows and Linux) with phone scanning, OCR and expiry reminders. The interface is currently in Italian; English is planned for a future version.*
 
@@ -17,6 +17,10 @@ Carte d'identità, polizze, contratti, bollette, certificati: di ogni documento 
 - **Collegamenti** tra documenti, **versioni** precedenti, **cestino**, nessun doppione.
 - **Esportazione** in ZIP (con elenco CSV), **stampa** in un PDF unico, **invio per e-mail**.
 - **Utenti e ruoli**: amministratore, redattore, lettore.
+- **Copertine chiare** con il **bollino della scadenza** (verde, arancione, rosso) e un colore per famiglia; vista a **griglia o elenco**.
+- **Pagina per persona**: tutte le scadenze di una persona in un colpo d'occhio.
+- **Lettura della zona MRZ** (le righe «<<<») di carte d'identità e passaporti, per una scadenza sicura.
+- **Copie con filigrana** da consegnare ad altri, e **riepilogo mensile** delle scadenze per e-mail.
 - **Copie di sicurezza** automatiche ogni giorno.
 
 Tutto resta in casa, su un computer che fa da server. Non serve nessun account online.
@@ -49,13 +53,13 @@ In entrambi i casi i telefoni devono essere collegati allo stesso wifi.
 
 Scarica dalla pagina **Releases** lo zip della tua piattaforma e il manuale PDF.
 
-**Windows** — estrai `Tabularium-3.0.2-Windows.zip`, fai doppio clic su `INSTALLA.BAT` e rispondi Sì. Il programma non è firmato: se compare l'avviso blu SmartScreen, premi *Ulteriori informazioni* › *Esegui comunque*. Dopo 10-15 minuti scegli la password dell'amministratore. Consigliato: `IMPOSTA-IP.BAT` per l'indirizzo fisso.
+**Windows** — estrai `Tabularium-3.1.3-Windows.zip`, fai doppio clic su `INSTALLA.BAT` e rispondi Sì. Il programma non è firmato: se compare l'avviso blu SmartScreen, premi *Ulteriori informazioni* › *Esegui comunque*. Dopo 10-15 minuti scegli la password dell'amministratore. Consigliato: `IMPOSTA-IP.BAT` per l'indirizzo fisso.
 
 **Linux** — nella VM o nel server:
 
 ```bash
 sudo apt install -y unzip
-unzip Tabularium-3.0.2-Linux.zip && cd tabularium
+unzip Tabularium-3.1.3-Linux.zip && cd tabularium
 ./installa.sh                 # installa Docker e avvia Tabularium
 sudo bash imposta-ip.sh       # consigliato: indirizzo fisso
 ```

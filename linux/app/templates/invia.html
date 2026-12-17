@@ -16,6 +16,9 @@
   <label>Oggetto <input type="text" name="oggetto" value="{{ v.oggetto }}"></label>
   <label>Messaggio (facoltativo) <textarea name="testo" rows="4">{{ v.testo }}</textarea></label>
   <label class="riga"><input type="checkbox" name="zip" {{ 'checked' if v.zip }}> Metti tutti i documenti in un unico file ZIP</label>
+  <label>Filigrana (facoltativa): una scritta trasparente stampata in diagonale su ogni pagina
+    <input type="text" name="filigrana" maxlength="80" value="{{ v.filigrana }}" placeholder="Per esempio: Copia per il Comune di Piacenza - {{ now_it|default('') }}"></label>
+  <p class="meta" style="margin-top:-.3rem">Consigliata quando mandi copie di documenti d'identità: chi le riceve non può usarle per altro. Con la filigrana i documenti partono come PDF.</p>
   <p class="meta">Peso massimo degli allegati: {{ max_mb }} MB.</p>
   <div class="azioni">
     <button class="btn" name="azione" value="invia" {{ 'disabled' if not pronta }}>Invia</button>

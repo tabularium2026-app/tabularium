@@ -1,4 +1,4 @@
-TABULARIUM 3.0.2 - LINUX
+TABULARIUM 3.1.3 - LINUX
 ========================
 L'archivio dei documenti di casa, per Ubuntu Server (consigliato dentro una macchina virtuale).
 Software libero, licenza GNU AGPL-3.0 (vedi LICENSE.txt e TERZE-PARTI.txt). Copyright (C) 2026 ByMe.
@@ -19,10 +19,10 @@ CREARE LA MACCHINA VIRTUALE (una volta sola) - i passi completi sono nel manuale
   4. Al termine entra con il tuo utente e annota l'indirizzo che compare con:  hostname -I
 
 INSTALLARE TABULARIUM
-  1. Copia Tabularium-3.0.2-Linux.zip nella VM (WinSCP, oppure  scp Tabularium-3.0.2-Linux.zip UTENTE@IP-DELLA-VM:)
+  1. Copia Tabularium-3.1.3-Linux.zip nella VM (WinSCP, oppure  scp Tabularium-3.1.3-Linux.zip UTENTE@IP-DELLA-VM:)
   2. Nella VM:
        sudo apt install -y unzip
-       unzip Tabularium-3.0.2-Linux.zip && cd tabularium
+       unzip Tabularium-3.1.3-Linux.zip && cd tabularium
   3. (Facoltativo) Se hai aggiunto un secondo disco virtuale per i dati:
        lsblk                                  # trova il disco, es. /dev/sdb
        sudo ./prepara-disco-dati.sh /dev/sdb
@@ -35,7 +35,7 @@ INSTALLARE TABULARIUM
 
 AGGIORNARE (i dati non si toccano)
   Copia il nuovo zip nella VM e, dalla cartella che lo contiene:
-       unzip -o Tabularium-3.0.2-Linux.zip
+       unzip -o Tabularium-3.1.3-Linux.zip
        cd tabularium
        docker compose up -d --build
   Il file .env, il database e i documenti in /dati restano com'erano.
@@ -69,6 +69,34 @@ HTTPS (facoltativo)
 PRIVACY
   Documenti e database restano nella VM. Gli avvisi sul telefono (se attivati) passano dal server
   pubblico ntfy.sh e contengono solo il titolo del documento e i giorni alla scadenza.
+
+NOVITA' DELLA VERSIONE 3.1.3
+  - Famiglie: con «Modifica» ora si può cambiare anche il nome. I documenti seguono la famiglia.
+    Se si sceglie il nome di un'altra famiglia esistente, le due vengono unite
+    (i documenti passano alla famiglia di destinazione e quella vecchia sparisce).
+
+NOVITA' DELLA VERSIONE 3.1.2
+  - «Collega il telefono»: le istruzioni per avere l'icona di Tabularium sulla schermata Home
+    ci sono ora sia per Android (Chrome) sia per iPhone e iPad (Safari).
+
+NOVITA' DELLA VERSIONE 3.1.1
+  - Tema scuro: i riquadri (Collega il telefono, Avvisi, Posta, Utenti, Account, Licenza) avevano lo sfondo
+    bianco fisso con il testo chiaro e si leggevano male. Ora seguono il tema scuro; i codici QR restano su bianco.
+
+NOVITA' DELLA VERSIONE 3.1
+  - Miniature piu' chiare: tolgono i bordi bianchi e mostrano il documento intero (firme, tessere su A4).
+  - Bollino della scadenza sulle copertine (verde valido, arancione in scadenza, rosso scaduto)
+    e una striscia colorata per famiglia.
+  - Vista «Elenco» in alternativa alla griglia (pulsanti Griglia / Elenco sopra i documenti).
+  - Pagina di una persona: toccando un'etichetta compare il riquadro con le sue scadenze.
+  - Scadenza letta dalla zona a lettura ottica (righe «<<<») di carte d'identita' e passaporti,
+    con controllo delle cifre: piu' affidabile della lettura normale.
+  - Copie con filigrana: nella scheda «Scarica una copia con filigrana», o il campo Filigrana in «Invia per e-mail».
+  - Amministratore: riepilogo mensile delle scadenze per e-mail (pagina Avvisi sul telefono)
+    e pulsante «Rileggi tutti i documenti» (in fondo alla pagina Utenti).
+  - Installazione nuova: quattro documenti di esempio al primo accesso, eliminabili con un clic.
+  - In fondo a ogni pagina: versione, autore, licenza.
+  - Dopo l'aggiornamento Tabularium rilegge da solo, una volta, tutti i documenti (qualche minuto ciascuno).
 
 NOVITA' DELLA VERSIONE 3.0.2
   - Ricerca nel testo: ora si legge (OCR) anche il contenuto dei PDF che hanno un po' di testo

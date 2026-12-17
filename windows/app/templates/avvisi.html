@@ -35,6 +35,18 @@
   </div>
 </form>
 
+<form method="post" class="riquadro">
+  <h2>Riepilogo mensile per e-mail</h2>
+  <p class="meta">Il primo giorno di ogni mese (dall'ora del controllo in poi) arriva un'e-mail con i documenti scaduti e quelli che scadono nei due mesi successivi. Serve la «Posta in uscita» configurata.</p>
+  <label class="riga"><input type="checkbox" name="riepilogo_on" {% if imp.riepilogo_on == '1' %}checked{% endif %}> Manda il riepilogo mensile</label>
+  <label>A chi (indirizzi separati da virgola; vuoto = a tutti gli utenti che hanno un'e-mail)
+    <input type="text" name="riepilogo_a" value="{{ imp.riepilogo_a|default('') }}"></label>
+  <div class="azioni">
+    <button class="btn" name="azione" value="riepilogo">Salva</button>
+    <button class="btn vuoto" name="azione" value="riepilogo_prova">Salva e manda un riepilogo adesso</button>
+  </div>
+</form>
+
 <form method="post" class="riquadro" onsubmit="return confirm('Il vecchio nome smetterà di funzionare e dovrai iscrivere di nuovo i telefoni. Continuare?');">
   <h2>Cambiare il nome segreto</h2>
   <p class="meta">Serve solo se qualcuno che non dovrebbe lo ha scoperto.</p>
