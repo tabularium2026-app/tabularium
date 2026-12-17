@@ -16,6 +16,17 @@
   <p class="meta">Per cambiare il nome o i campi di una famiglia esistente premi «Modifica» e salva di nuovo: i documenti e i valori già inseriti restano.</p>
 </form>
 
+<form method="post" action="/classifica" class="riquadro" style="max-width:640px;margin:1.25rem 0">
+  <h2 style="margin-top:0">Classificazione automatica</h2>
+  <p class="meta">Quando Tabularium ha letto un documento nuovo, lo confronta con quelli che hai già sistemato e propone famiglia, etichette (anche le persone il cui nome compare nel testo) e, se il titolo è solo il nome del file, un titolo. Più documenti classifichi, più le proposte diventano precise.</p>
+  <label class="scelta"><input type="radio" name="auto" value="0" {{ 'checked' if not auto }}> Proponi soltanto: decido io con «Va bene» o «No»</label>
+  <label class="scelta"><input type="radio" name="auto" value="1" {{ 'checked' if auto }}> Quando è sicuro, classifica da solo (lo puoi sempre togliere)</label>
+  <div class="azioni" style="margin-top:.75rem">
+    <button class="btn piccolo" name="azione" value="salva" type="submit">Salva</button>
+    <button class="btn vuoto piccolo" name="azione" value="tutti" type="submit" title="Utile la prima volta, per i documenti caricati prima della versione 3.2">Cerca proposte per i documenti non classificati</button>
+  </div>
+</form>
+
 <h2>Famiglie esistenti</h2>
 {% if famiglie %}
 <table class="tab">

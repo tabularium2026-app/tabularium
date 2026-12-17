@@ -287,3 +287,21 @@ code { background: var(--patina-chiara); color: var(--inchiostro); padding: .05r
 @media (prefers-color-scheme: dark) {
   .scegli { background: rgba(27, 34, 36, .9); }
 }
+
+/* ---------- v3.2 ---------- */
+.proposta { border-left: 4px solid var(--patina); margin-bottom: 1rem; }
+.proposta p { margin: .25rem 0 .5rem; }
+.scelta { display: block; margin: .35rem 0; cursor: pointer; }
+.calendario-box { display: flex; gap: 1.25rem; align-items: flex-start; flex-wrap: wrap; }
+.calendario-box > div:last-child { flex: 1; min-width: 16rem; }
+.link-cal { word-break: break-all; }
+.stato-sintesi { font-size: 1.1rem; font-weight: 600; }
+.stato-lista { list-style: none; padding: 0; max-width: 760px; }
+.stato-voce { display: flex; gap: .75rem; padding: .75rem 0; border-bottom: 1px solid var(--linea); }
+.stato-segno { flex: none; width: 1.8rem; height: 1.8rem; border-radius: 50%; display: grid; place-items: center;
+  font-weight: 700; color: #fff; background: var(--tenue); }
+.lv-ok .stato-segno { background: #3f7d3a; }
+.lv-attenzione .stato-segno { background: #a3842a; }
+.lv-errore .stato-segno { background: var(--errore); }
+.lv-info .stato-segno { background: #5b6f7a; font-style: italic; font-family: Georgia, serif; }
+.stato-voce .meta { margin: .25rem 0 0; }

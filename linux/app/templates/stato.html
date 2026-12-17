@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block title %}Stato del sistema - Tabularium{% endblock %}
+{% block corpo %}
+<h1>Stato del sistema</h1>
+<p class="meta">Un controllo di salute di Tabularium: spazio, backup e, su Linux, disco dei dati e aggiornamenti. Se c'è un problema e gli avvisi sul telefono sono attivi, Tabularium ti avvisa una volta al giorno.</p>
+{% set errori = voci|selectattr('livello', 'equalto', 'errore')|list %}
+{% set attenzioni = voci|selectattr('livello', 'equalto', 'attenzione')|list %}
+<p class="stato-sintesi st-{{ 'scaduto' if errori else 'presto' if attenzioni else 'ok' }}">
+  {% if errori %}C'è qualcosa da sistemare.{% elif attenzioni %}Tutto funziona, ma c'è qualche consiglio.{% else %}Tutto a posto.{% endif %}
+</p>
+<ul class="stato-lista">
+{% for v in voci %}
+  <li class="stato-voce lv-{{ v.livello }}">
+    <span class="stato-segno" aria-hidden="true">{% if v.livello == 'ok' %}&#10003;{% elif v.livello == 'errore' %}!{% elif v.livello == 'attenzione' %}&#9888;{% else %}i{% endif %}</span>
+    <div>
+      <strong>{{ v.titolo }}</strong>
+      <div>{{ v.testo }}</div>
+      {% if v.aiuto %}<div class="meta">{{ v.aiuto }}</div>{% endif %}
+    </div>
+  </li>
+{% endfor %}
+</ul>
+<p class="meta">Tabularium {{ versione }} · {{ piattaforma }}. <a href="/stato">Controlla di nuovo</a></p>
+{% endblock %}

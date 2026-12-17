@@ -1,9 +1,24 @@
 {% extends "base.html" %}
 {% block corpo %}
-{% if in_scadenza and not q and not sel and not sel_tag %}
+{% if n_proposte and puo_scrivere and not proposte %}
+<p class="avviso proposte-box" role="status">Tabularium ha una proposta di classificazione per
+  {{ n_proposte }} {{ 'documento' if n_proposte == 1 else 'documenti' }}.
+  <a href="/?proposte=1">Controlla</a></p>
+{% endif %}
+{% if proposte %}
+<p class="avviso">Documenti con una proposta di classificazione: aprili uno alla volta e premi «Va bene» o «No». · <a href="/">mostra tutto</a></p>
+{% endif %}
+{% if (in_scadenza or ric_scadenza) and not q and not sel and not sel_tag and not proposte %}
 <section class="scadenze-box" aria-labelledby="t-scad">
-  <h2 id="t-scad">Documenti da rinnovare</h2>
+  <h2 id="t-scad">Da rinnovare o da fare</h2>
   <ul>
+  {% for s in ric_scadenza %}
+    <li><a href="/scadenze#ricorrenti">{{ s.title }}</a>:
+      <span class="st-{{ 'scaduto' if s.giorni < 0 else 'presto' }}">
+      {% if s.giorni < 0 %}era il {{ s.expiry.strftime('%d/%m/%Y') }}, segnala se l'hai fatta
+      {% elif s.giorni == 0 %}oggi
+      {% else %}il {{ s.expiry.strftime('%d/%m/%Y') }}, tra {{ s.giorni }} {{ 'giorno' if s.giorni == 1 else 'giorni' }}{% endif %}</span></li>
+  {% endfor %}
   {% for s in in_scadenza %}
     <li><a href="/doc/{{ s.id }}">{{ s.title }}</a>:
       <span class="st-{{ 'scaduto' if s.giorni < 0 else 'presto' }}">

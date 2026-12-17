@@ -182,3 +182,14 @@ document.querySelectorAll('[data-visore]').forEach(function (v) {
     try { localStorage.setItem('tab-vista', b.dataset.vista); } catch (e2) {}
   });
 })();
+
+// v3.2: scadenze ricorrenti - scegliendo un tipo noto propone l'intervallo giusto
+(function () {
+  var t = document.querySelector('input[list="tipi-ricorrenti"]');
+  var sel = document.getElementById('ric-mesi');
+  if (!t || !sel) return;
+  t.addEventListener('change', function () {
+    var o = document.querySelector('#tipi-ricorrenti option[value="' + t.value.replace(/"/g, '') + '"]');
+    if (o && o.dataset.mesi) sel.value = o.dataset.mesi;
+  });
+})();

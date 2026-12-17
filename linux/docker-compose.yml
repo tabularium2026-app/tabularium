@@ -6,8 +6,13 @@ services:
       POSTGRES_USER: tabularium
       POSTGRES_PASSWORD: "${DB_PASSWORD:?Manca il file .env nella cartella tabularium - non avviare nulla e leggi LEGGIMI.txt (sezione file .env perso)}"
       POSTGRES_DB: tabularium
+    # v3.2: se il disco dei dati non e' agganciato le cartelle non esistono e Tabularium non parte
+    # (invece di partire vuoto sul disco di sistema)
     volumes:
-      - "${DATI_PATH:?Manca il file .env nella cartella tabularium - non avviare nulla e leggi LEGGIMI.txt (sezione file .env perso)}/db:/var/lib/postgresql/data"
+      - type: bind
+        source: "${DATI_PATH:?Manca il file .env nella cartella tabularium - non avviare nulla e leggi LEGGIMI.txt (sezione file .env perso)}/db"
+        target: /var/lib/postgresql/data
+        bind: {create_host_path: false}
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U tabularium"]
       interval: 5s
@@ -32,9 +37,21 @@ services:
       TAB_AUTORE: "${TAB_AUTORE:-}"
       TAB_SORGENTE_URL: "${TAB_SORGENTE_URL:-}"
       TAB_DONA_URL: "${TAB_DONA_URL:-}"
+      TAB_BACKUP_PATH: /dati/backup
     volumes:
-      - ${DATI_PATH}/archivio:/dati/archivio
-      - ${DATI_PATH}/cache:/dati/cache
+      - type: bind
+        source: ${DATI_PATH}/archivio
+        target: /dati/archivio
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${DATI_PATH}/cache
+        target: /dati/cache
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${DATI_PATH}/backup
+        target: /dati/backup
+        read_only: true
+        bind: {create_host_path: false}
 
   caddy:
     image: caddy:2
@@ -48,4 +65,7 @@ services:
       SERVER_NAME: "${SERVER_NAME:-tabularium.lan}"
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
-      - ${DATI_PATH}/caddy:/data
+      - type: bind
+        source: ${DATI_PATH}/caddy
+        target: /data
+        bind: {create_host_path: false}

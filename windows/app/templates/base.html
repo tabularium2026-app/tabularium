@@ -46,6 +46,7 @@
     <a class="voce {{ 'on' if sel|default('') == 'p' }}" href="/posta">Posta in uscita</a>
     <a class="voce {{ 'on' if sel|default('') == 'f' }}" href="/famiglie">Gestisci famiglie</a>
     <a class="voce {{ 'on' if sel|default('') == 'u' }}" href="/utenti">Utenti</a>
+    <a class="voce {{ 'on' if sel|default('') == 'st' }}" href="/stato">Stato del sistema {% if stato_allarme %}<span class="allarme" title="C'è qualcosa da sistemare">!</span>{% endif %}</a>
     {% endif %}
   </aside>
   <main class="contenuto">

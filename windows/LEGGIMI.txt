@@ -1,5 +1,5 @@
-TABULARIUM 3.1.3 - WINDOWS
-==========================
+TABULARIUM 3.2 - WINDOWS
+========================
 L'archivio dei documenti di casa, per Windows 10/11.
 
 PREREQUISITI
@@ -33,6 +33,18 @@ FILE
 DOVE STA TUTTO
   C:\Tabularium  (dati\archivio = documenti, dati\backup = copie, log\ = registri, config.env = impostazioni)
   Database PostgreSQL come servizio "postgresql-tabularium" (porta 5433, solo dal computer stesso).
+
+NOVITA' DELLA VERSIONE 3.2
+  - Classificazione automatica: per i documenti nuovi Tabularium propone famiglia, etichette
+    (anche le persone il cui nome compare nel testo) e titolo, imparando da quelli gia' sistemati.
+    «Va bene» / «No, grazie» nella scheda; in «Gestisci famiglie» si puo' farlo classificare da solo
+    quando e' sicuro e cercare le proposte per i documenti gia' caricati.
+  - Scadenze che si ripetono (bollo, revisione, ISEE, 730, caldaia...) nella pagina Scadenze, con
+    il pulsante «Fatto» che sposta la data alla volta successiva. Arrivano negli avvisi e nel riepilogo.
+  - Calendario per il telefono: un link da aggiungere al calendario di iPhone/iPad (Abbonati) o di
+    Android (app ICSx5), con tutte le scadenze, aggiornato da solo.
+  - Stato del sistema (amministratore): spazio, ultimo backup, avvisi, posta. Se c'e' un problema,
+    «!» rosso nel menu e avviso sul telefono una volta al giorno.
 
 NOVITA' DELLA VERSIONE 3.1.3
   - Famiglie: con «Modifica» ora si può cambiare anche il nome. I documenti seguono la famiglia.

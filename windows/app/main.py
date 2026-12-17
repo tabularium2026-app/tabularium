@@ -49,7 +49,7 @@ TAB_PASSWORD = os.environ["TAB_PASSWORD"]
 TAB_SECRET = os.environ["TAB_SECRET"]
 TESSERACT = os.environ.get("TESSERACT_CMD") or shutil.which("tesseract")
 SENZA_FINESTRA = getattr(subprocess, "CREATE_NO_WINDOW", 0)  # su Windows evita le finestre nere dei programmi lanciati
-VERSION = "3.1.3"
+VERSION = "3.2"
 # Stesso codice per Windows e Linux (dalla 3.0): la piattaforma si capisce da sola o si forza con TAB_PIATTAFORMA.
 PIATTAFORMA = os.environ.get("TAB_PIATTAFORMA") or ("Windows" if os.name == "nt" else "Linux")
 
@@ -181,6 +181,25 @@ CREATE TABLE IF NOT EXISTS notif_sent (
     step INT NOT NULL,
     sent_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     PRIMARY KEY (doc_id, expiry, step)
+);
+
+-- versione 3.2: proposte di classificazione, scadenze ricorrenti
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS suggest JSONB;
+CREATE TABLE IF NOT EXISTS recurring (
+    id SERIAL PRIMARY KEY,
+    title TEXT NOT NULL,
+    next_date DATE NOT NULL,
+    months INT NOT NULL DEFAULT 12,
+    remind_days INT NOT NULL DEFAULT 30,
+    notes TEXT NOT NULL DEFAULT '',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS notif_rec (
+    rec_id INT NOT NULL REFERENCES recurring(id) ON DELETE CASCADE,
+    due DATE NOT NULL,
+    step INT NOT NULL,
+    sent_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (rec_id, due, step)
 );
 """
 
@@ -576,6 +595,157 @@ def elabora_ocr() -> None:
                         (data, doc["id"]))
         except Exception:
             pass
+        try:
+            with pool.connection() as c:
+                classifica_doc(c, doc["id"])
+        except Exception:
+            pass
+
+
+# ---------------------------------------------------------------- v3.2: classificazione automatica
+_PAROLA_RE = re.compile(r"[a-zàèéìòóù]{4,}")
+_PAROLE_VUOTE = set("""alla alle allo agli dalla dalle dallo dagli della delle dello degli nella nelle nello negli
+sulla sulle sullo sugli questo questa questi queste quello quella quelli quelle sono essere stato stata anche
+come dove quando perché perche oppure ovvero inoltre presso entro dopo prima sopra sotto senza verso ogni tutti
+tutte tutto tutta altro altra altri altre molto meno più piu solo ancora sempre nostro nostra vostro vostra loro
+pagina pagine data numero totale euro importo codice fiscale indirizzo telefono email www http https documento
+documenti nome cognome firma luogo""".split())
+_TITOLO_FILE_RE = re.compile(r"^(img|image|scan|scansione|scansioni|documento|document|doc|file|foto|photo|pxl|dsc|"
+                             r"whatsapp|screenshot|cam|camscanner|pagina|senza titolo)[\W_]*\d*|^[\W_\d]+$", re.I)
+_MESI = ["gennaio", "febbraio", "marzo", "aprile", "maggio", "giugno", "luglio", "agosto", "settembre",
+         "ottobre", "novembre", "dicembre"]
+
+
+def _parole(testo: str) -> dict:
+    conta: dict = {}
+    for p in _PAROLA_RE.findall((testo or "").lower()[:20000]):
+        if p not in _PAROLE_VUOTE:
+            conta[p] = conta.get(p, 0) + 1
+    return conta
+
+
+def titolo_da_file(doc) -> bool:
+    """Vero se il titolo è ancora quello «di fabbrica» (nome del file, IMG_1234, scansione...)."""
+    t = (doc["title"] or "").strip()
+    return (not t or t == Path(doc["filename"] or "").stem or bool(_TITOLO_FILE_RE.match(t))) \
+        and "(esempio)" not in t
+
+
+def proponi_classificazione(c, doc_id: int) -> dict | None:
+    """Confronta il testo del documento con quelli già classificati (famiglia o etichette)
+    e propone famiglia, etichette e titolo. Ritorna None se non c'è niente da proporre."""
+    doc = c.execute("""SELECT id, title, filename, notes, ocr_text, family_id, doc_date, created_at
+                       FROM documents WHERE id=%s""", (doc_id,)).fetchone()
+    if not doc:
+        return None
+    tag_doc = {r["tag_id"] for r in c.execute("SELECT tag_id FROM doc_tags WHERE doc_id=%s", (doc_id,)).fetchall()}
+    esempi = {int(x) for x in (imp_leggi(c).get("esempi_ids") or "").split(",") if x.isdigit()}
+    altri = c.execute(
+        """SELECT d.id, d.title, d.notes, d.ocr_text, d.family_id, f.name AS famiglia,
+                  coalesce(array_agg(dt.tag_id) FILTER (WHERE dt.tag_id IS NOT NULL), '{}') AS tag_ids
+           FROM documents d LEFT JOIN families f ON f.id=d.family_id
+                LEFT JOIN doc_tags dt ON dt.doc_id=d.id
+           WHERE d.deleted_at IS NULL AND d.id<>%s AND d.suggest IS NULL
+           GROUP BY d.id, f.name
+           HAVING d.family_id IS NOT NULL OR count(dt.tag_id) > 0
+           ORDER BY d.id DESC LIMIT 3000""", (doc_id,)).fetchall()
+    altri = [a for a in altri if a["id"] not in esempi]
+    testo = " ".join([doc["ocr_text"] or "", doc["notes"] or "",
+                      "" if titolo_da_file(doc) else doc["title"] or ""])
+    mio = _parole(testo)
+    tags = {r["id"]: r["name"] for r in c.execute("SELECT id, name FROM tags").fetchall()}
+    proposta: dict = {}
+    vicini = []
+    if mio and altri:
+        import math
+        vettori = [(a, _parole(" ".join([a["ocr_text"] or "", a["title"] or "", a["notes"] or ""]))) for a in altri]
+        df: dict = {}
+        for _, v in vettori:
+            for p in v:
+                df[p] = df.get(p, 0) + 1
+        n = len(vettori) + 1
+        idf = lambda p: math.log((n + 1) / (df.get(p, 0) + 1)) + 1
+        def peso(v):
+            return {p: (1 + math.log(k)) * idf(p) for p, k in v.items()}
+        a_v = peso(mio)
+        a_n = math.sqrt(sum(x * x for x in a_v.values())) or 1
+        for a, v in vettori:
+            b_v = peso(v)
+            b_n = math.sqrt(sum(x * x for x in b_v.values())) or 1
+            sim = sum(x * b_v.get(p, 0) for p, x in a_v.items()) / (a_n * b_n)
+            if sim > 0.05:
+                vicini.append((sim, a))
+        vicini.sort(key=lambda t: t[0], reverse=True)
+        vicini = vicini[:5]
+    if vicini:
+        tot = sum(s for s, _ in vicini)
+        voti: dict = {}
+        for sim, a in vicini:
+            if a["family_id"]:
+                voti[a["family_id"]] = voti.get(a["family_id"], 0) + sim
+        if voti and not doc["family_id"]:
+            fid, punti = max(voti.items(), key=lambda t: t[1])
+            primo = vicini[0][0]
+            accordo = sum(1 for _, a in vicini if a["family_id"] == fid)
+            if primo >= 0.2 and punti / tot >= 0.6:
+                nome = next(a["famiglia"] for _, a in vicini if a["family_id"] == fid)
+                proposta.update(family_id=fid, family=nome,
+                                sicura=primo >= 0.35 and punti / tot >= 0.8 and accordo >= 2)
+        voti_t: dict = {}
+        for sim, a in vicini:
+            for t in a["tag_ids"]:
+                voti_t[t] = voti_t.get(t, 0) + sim
+        if vicini[0][0] >= 0.2:
+            proposta["tag_ids"] = [t for t, pt in voti_t.items() if pt / tot >= 0.5 and t not in tag_doc]
+        simile = vicini[0][1]
+        proposta["simile"] = {"id": simile["id"], "title": simile["title"]}
+    # persone e cose citate per nome: il nome dell'etichetta compare in MAIUSCOLO nel testo
+    grezzo = doc["ocr_text"] or ""
+    nomi = []
+    for tid, nome in tags.items():
+        if tid in tag_doc or len(nome) < 3 or nome.lower() == "esempio":
+            continue
+        if re.search(r"(?<![A-ZÀ-Ý])" + re.escape(nome.upper()) + r"(?![A-ZÀ-Ý])", grezzo):
+            nomi.append(tid)
+    # prima le etichette trovate per nome nel testo (di solito le persone), poi le altre
+    proposta["tag_ids"] = sorted(set(proposta.get("tag_ids", [])) | set(nomi),
+                                 key=lambda t: (t not in nomi, tags.get(t, "").lower()))
+    proposta["tag_ids"] = [t for t in proposta["tag_ids"] if t in tags and tags[t].lower() != "esempio"]
+    proposta["tags"] = [tags[t] for t in proposta["tag_ids"]]
+    if titolo_da_file(doc) and (proposta.get("family") or proposta["tags"]):
+        quando = doc["doc_date"] or doc["created_at"].date()
+        fam = proposta.get("family") or "Documento"
+        pezzi = [fam] + [t for t in proposta["tags"] if t.lower() != fam.lower()][:2]
+        proposta["title"] = " - ".join(pezzi) + f" - {_MESI[quando.month - 1]} {quando.year}"
+    if not (proposta.get("family_id") or proposta["tags"]):
+        return None
+    return proposta
+
+
+def applica_proposta(c, doc_id: int, p: dict) -> None:
+    p["titolo_prima"] = c.execute("SELECT title FROM documents WHERE id=%s", (doc_id,)).fetchone()["title"]
+    if p.get("family_id"):
+        c.execute("UPDATE documents SET family_id=%s WHERE id=%s AND family_id IS NULL", (p["family_id"], doc_id))
+    if p.get("title"):
+        c.execute("UPDATE documents SET title=%s WHERE id=%s", (p["title"], doc_id))
+    for t in p.get("tag_ids", []):
+        c.execute("INSERT INTO doc_tags (doc_id, tag_id) VALUES (%s,%s) ON CONFLICT DO NOTHING", (doc_id, t))
+
+
+def classifica_doc(c, doc_id: int) -> str:
+    """Calcola la proposta e la salva; se l'utente l'ha scelto, la applica da sola quando è sicura.
+    Ritorna 'proposta', 'applicata' o ''."""
+    p = proponi_classificazione(c, doc_id)
+    if not p:
+        c.execute("UPDATE documents SET suggest=NULL WHERE id=%s", (doc_id,))
+        return ""
+    if p.get("sicura") and imp_leggi(c).get("classifica_auto") == "1":
+        applica_proposta(c, doc_id, p)
+        p["applicata"] = True
+        c.execute("UPDATE documents SET suggest=%s WHERE id=%s", (json.dumps(p), doc_id))
+        return "applicata"
+    c.execute("UPDATE documents SET suggest=%s WHERE id=%s", (json.dumps(p), doc_id))
+    return "proposta"
 
 
 # ---------------------------------------------------------------- avvisi sul telefono (ntfy)
@@ -657,6 +827,29 @@ def controlla_avvisi(imp: dict | None = None) -> int:
                     c.execute("""INSERT INTO notif_sent (doc_id, expiry, step) VALUES (%s,%s,%s)
                                  ON CONFLICT DO NOTHING""", (d["id"], d["expiry"], p))
             inviati += 1
+        # v3.2: scadenze ricorrenti
+        for r in c.execute("""SELECT id, title, next_date, remind_days, (next_date - CURRENT_DATE) AS giorni
+                              FROM recurring WHERE next_date - remind_days <= CURRENT_DATE
+                                    AND next_date >= CURRENT_DATE - 30""").fetchall():
+            g = r["giorni"]
+            passi = _passi(r["remind_days"]) if g >= 0 else [-1]
+            ora = min([p for p in passi if g <= p] or [-1]) if g >= 0 else -1
+            fatti = {x["step"] for x in c.execute(
+                "SELECT step FROM notif_rec WHERE rec_id=%s AND due=%s", (r["id"], r["next_date"])).fetchall()}
+            if ora in fatti:
+                continue
+            t = (f"Tra {g} {'giorno' if g == 1 else 'giorni'}" if g > 0 else
+                 "Oggi" if g == 0 else f"Scaduta da {-g} {'giorno' if g == -1 else 'giorni'}")
+            try:
+                ntfy_invia(imp, t, f"{r['title']} ({r['next_date'].strftime('%d/%m/%Y')})",
+                           f"{imp['ntfy_url'].rstrip('/')}/scadenze", urgente=g <= 7)
+            except Exception:
+                continue
+            for p in set(passi) | {ora}:
+                if p >= ora:
+                    c.execute("""INSERT INTO notif_rec (rec_id, due, step) VALUES (%s,%s,%s)
+                                 ON CONFLICT DO NOTHING""", (r["id"], r["next_date"], p))
+            inviati += 1
     return inviati
 
 
@@ -674,6 +867,7 @@ def giro_avvisi() -> None:
             if int(imp.get("ntfy_hour", 8)) <= datetime.now(fuso).hour:
                 controlla_avvisi(imp)
                 manda_riepilogo()
+                avviso_stato(imp)
         except Exception:
             pass
         STOP.wait(900)
@@ -742,7 +936,8 @@ def check_pw(pw: str, salvata: str) -> bool:
 
 def ruolo_richiesto(metodo: str, path: str) -> str:
     """Il ruolo minimo che serve per aprire una pagina o fare un'azione."""
-    if path.startswith(("/utenti", "/avvisi", "/posta", "/famiglie", "/manutenzione")):
+    if path.startswith(("/utenti", "/avvisi", "/posta", "/famiglie", "/manutenzione", "/stato",
+                        "/calendario/rigenera", "/classifica")):
         return "admin"
     if re.search(r"/purge$|/versione/\d+/elimina$|^/cestino/svuota", path):
         return "admin"
@@ -756,7 +951,8 @@ def ruolo_richiesto(metodo: str, path: str) -> str:
 @app.middleware("http")
 async def richiedi_login(request: Request, call_next):
     path = request.url.path
-    if path.startswith("/static") or path in ("/login", "/healthz", "/favicon.ico"):
+    if path.startswith("/static") or path in ("/login", "/healthz", "/favicon.ico") or \
+            re.fullmatch(r"/calendario/[0-9a-f]{32}\.ics", path):
         return await call_next(request)
     utente = None
     uid = request.session.get("uid")
@@ -1115,11 +1311,15 @@ def ctx(request: Request, **extra) -> dict:
                      AND expiry - remind_days <= CURRENT_DATE
                ORDER BY expiry LIMIT 50""").fetchall()
         n_cestino = c.execute("SELECT count(*) AS n FROM documents WHERE deleted_at IS NOT NULL").fetchone()["n"]
+        ric = c.execute(
+            """SELECT id, title, next_date AS expiry, (next_date - CURRENT_DATE) AS giorni FROM recurring
+               WHERE next_date - remind_days <= CURRENT_DATE ORDER BY next_date""").fetchall()
         r_es = c.execute("SELECT value FROM settings WHERE key='esempi_ids'").fetchone()
     u = getattr(request.state, "utente", None)
     liv = RUOLI.get(u["role"], 0) if u else 0
-    return {"famiglie": famiglie, "tags": tags, "in_scadenza": scad,
-            "scadenze_n": len(scad), "utente": u, "puo_scrivere": liv >= 2,
+    return {"famiglie": famiglie, "tags": tags, "in_scadenza": scad, "ric_scadenza": ric,
+            "scadenze_n": len(scad) + len(ric), "utente": u, "puo_scrivere": liv >= 2,
+            "stato_allarme": liv >= 3 and stato_in_breve() == "errore",
             "e_admin": liv >= 3, "n_cestino": n_cestino, "esempi": bool(r_es and r_es["value"]), **extra}
 
 
@@ -1164,8 +1364,10 @@ templates.env.filters["dim"] = lambda n: (
 # ---------------------------------------------------------------- libreria
 @app.get("/")
 def indice(request: Request, q: str = "", famiglia: str = "", etichetta: str = "",
-           msg: str = ""):
+           msg: str = "", proposte: str = ""):
     cond, par = ["d.deleted_at IS NULL"], []
+    if proposte:
+        cond.append("d.suggest IS NOT NULL")
     if q.strip():
         cond.append("""(d.search @@ websearch_to_tsquery('italian', %s)
                        OR d.title ILIKE %s OR d.fields::text ILIKE %s
@@ -1194,8 +1396,10 @@ def indice(request: Request, q: str = "", famiglia: str = "", etichetta: str = "
                 {where} ORDER BY d.created_at DESC LIMIT 500""", par).fetchall()
         senza = c.execute("SELECT count(*) AS n FROM documents WHERE family_id IS NULL AND deleted_at IS NULL").fetchone()["n"]
         totale = c.execute("SELECT count(*) AS n FROM documents WHERE deleted_at IS NULL").fetchone()["n"]
+        n_proposte = c.execute("""SELECT count(*) AS n FROM documents
+                                  WHERE deleted_at IS NULL AND suggest IS NOT NULL""").fetchone()["n"]
     dati = ctx(request, docs=docs, q=q, sel=famiglia, sel_tag=etichetta, msg=msg,
-               senza=senza, totale=totale)
+               senza=senza, totale=totale, n_proposte=n_proposte, proposte=proposte)
     dati["nome_tag"] = next((t["name"] for t in dati["tags"] if str(t["id"]) == etichetta), "")
     return templates.TemplateResponse(request, "index.html", dati)
 
@@ -1282,7 +1486,34 @@ async def salva_doc(request: Request, doc_id: int):
              str(form.get("notes", "")), data, json.dumps(valori),
              scadenza, giorni, spento, doc_id))
         salva_etichette(c, doc_id, pulisci_etichette(str(form.get("etichette", ""))))
+        c.execute("UPDATE documents SET suggest=NULL WHERE id=%s", (doc_id,))  # classificato a mano
     return RedirectResponse(f"/doc/{doc_id}?msg=salvato", status_code=303)
+
+
+@app.post("/doc/{doc_id}/proposta")
+async def proposta_doc(request: Request, doc_id: int):
+    """Accetta o scarta la proposta di classificazione (v3.2)."""
+    form = await request.form()
+    azione = str(form.get("azione", ""))
+    with pool.connection() as c:
+        r = c.execute("SELECT suggest FROM documents WHERE id=%s", (doc_id,)).fetchone()
+        if r and r["suggest"] and azione == "accetta" and not r["suggest"].get("applicata"):
+            applica_proposta(c, doc_id, r["suggest"])
+            msg = "Proposta applicata."
+        elif azione == "togli" and r and r["suggest"] and r["suggest"].get("applicata"):
+            p = r["suggest"]
+            if p.get("family_id"):
+                c.execute("UPDATE documents SET family_id=NULL WHERE id=%s AND family_id=%s", (doc_id, p["family_id"]))
+            for t in p.get("tag_ids", []):
+                c.execute("DELETE FROM doc_tags WHERE doc_id=%s AND tag_id=%s", (doc_id, t))
+            if p.get("title") and p.get("titolo_prima"):
+                c.execute("UPDATE documents SET title=%s WHERE id=%s AND title=%s",
+                          (p["titolo_prima"], doc_id, p["title"]))
+            msg = "Classificazione automatica tolta."
+        else:
+            msg = "Va bene, nessuna modifica."
+        c.execute("UPDATE documents SET suggest=NULL WHERE id=%s", (doc_id,))
+    return RedirectResponse(f"/doc/{doc_id}?" + urlencode({"msg": msg}), status_code=303)
 
 
 def file_orfano(c, path: str, sha: str) -> None:
@@ -1897,8 +2128,32 @@ def scollega(doc_id: int, altro: int):
 
 
 # ---------------------------------------------------------------- scadenze
+RICORRENZE_TIPO = [("Bollo auto", 12), ("Revisione auto", 24), ("Assicurazione auto (RC)", 12),
+                   ("Tagliando auto", 12), ("ISEE", 12), ("Dichiarazione dei redditi (730)", 12),
+                   ("Controllo caldaia", 12), ("Canone TV", 12), ("Abbonamento trasporti", 12),
+                   ("Visita dal dentista", 6)]
+OGNI_MESI = {1: "ogni mese", 2: "ogni 2 mesi", 3: "ogni 3 mesi", 6: "ogni 6 mesi", 12: "ogni anno",
+             24: "ogni 2 anni", 36: "ogni 3 anni", 48: "ogni 4 anni", 60: "ogni 5 anni", 120: "ogni 10 anni",
+             0: "una volta sola"}
+
+
+def piu_mesi(d: date, mesi: int) -> date:
+    m = d.month - 1 + mesi
+    a, m = d.year + m // 12, m % 12 + 1
+    import calendar
+    return date(a, m, min(d.day, calendar.monthrange(a, m)[1]))
+
+
+def token_calendario(c) -> str:
+    imp = imp_leggi(c)
+    if not imp.get("cal_token"):
+        imp["cal_token"] = secrets.token_hex(16)
+        imp_scrivi(c, cal_token=imp["cal_token"])
+    return imp["cal_token"]
+
+
 @app.get("/scadenze")
-def scadenze(request: Request, msg: str = ""):
+def scadenze(request: Request, msg: str = "", modifica: int = 0):
     with pool.connection() as c:
         righe = c.execute(
             """SELECT d.id, d.title, d.expiry, d.remind_days, d.expiry_off, d.expiry_auto,
@@ -1906,6 +2161,9 @@ def scadenze(request: Request, msg: str = ""):
                FROM documents d LEFT JOIN families f ON f.id=d.family_id
                WHERE d.expiry IS NOT NULL AND d.deleted_at IS NULL
                ORDER BY d.expiry_off, d.expiry""").fetchall()
+        ricorrenti = c.execute(
+            """SELECT *, (next_date - CURRENT_DATE) AS giorni FROM recurring ORDER BY next_date""").fetchall()
+        token = token_calendario(c)
     for r in righe:
         if r["expiry_off"]:
             r["stato"] = "off"
@@ -1915,8 +2173,287 @@ def scadenze(request: Request, msg: str = ""):
             r["stato"] = "presto"
         else:
             r["stato"] = "ok"
+    for r in ricorrenti:
+        r["stato"] = "scaduto" if r["giorni"] < 0 else "presto" if r["giorni"] <= r["remind_days"] else "ok"
+    base = indirizzo_pubblico(request)
+    cal_url = f"{base}/calendario/{token}.ics"
+    cal_webcal = "webcal://" + cal_url.split("://", 1)[1]
+    qr = ""
+    try:
+        import segno
+        buf = io.BytesIO()
+        segno.make(cal_webcal, error="m").save(buf, kind="svg", scale=4, border=2, xmldecl=False, svgns=True, nl=False)
+        qr = buf.getvalue().decode()
+    except Exception:
+        pass
+    mod = next((r for r in ricorrenti if r["id"] == modifica), None)
     return templates.TemplateResponse(request, "scadenze.html", ctx(
-        request, righe=righe, msg=msg, sel="s"))
+        request, righe=righe, ricorrenti=ricorrenti, msg=msg, sel="s", tipi=RICORRENZE_TIPO, ogni=OGNI_MESI,
+        cal_url=cal_url, cal_webcal=cal_webcal, cal_qr=qr, mod=mod, oggi=date.today()))
+
+
+@app.post("/ricorrenze")
+async def ricorrenza_salva(request: Request):
+    form = await request.form()
+    titolo = str(form.get("title", "")).strip()[:200]
+    quando = parse_data(str(form.get("next_date", "")))
+    try:
+        mesi = int(form.get("months", 12))
+        giorni = int(form.get("remind_days", 30))
+    except ValueError:
+        mesi, giorni = 12, 30
+    mesi = mesi if mesi in OGNI_MESI else 12
+    giorni = giorni if giorni in (1, 7, 15, 30, 60, 90) else 30
+    if not titolo or not quando:
+        return RedirectResponse("/scadenze?" + urlencode({"msg": "Scrivi cosa scade e la data."}), status_code=303)
+    rid = str(form.get("id", ""))
+    with pool.connection() as c:
+        if rid.isdigit():
+            c.execute("""UPDATE recurring SET title=%s, next_date=%s, months=%s, remind_days=%s, notes=%s
+                         WHERE id=%s""", (titolo, quando, mesi, giorni, str(form.get("notes", ""))[:500], int(rid)))
+        else:
+            c.execute("""INSERT INTO recurring (title, next_date, months, remind_days, notes)
+                         VALUES (%s,%s,%s,%s,%s)""", (titolo, quando, mesi, giorni, str(form.get("notes", ""))[:500]))
+    return RedirectResponse("/scadenze?" + urlencode({"msg": f"Scadenza «{titolo}» salvata."}) + "#ricorrenti",
+                            status_code=303)
+
+
+@app.post("/ricorrenze/{rid}/fatto")
+def ricorrenza_fatta(rid: int):
+    with pool.connection() as c:
+        r = c.execute("SELECT * FROM recurring WHERE id=%s", (rid,)).fetchone()
+        if not r:
+            return RedirectResponse("/scadenze", status_code=303)
+        if r["months"] == 0:
+            c.execute("DELETE FROM recurring WHERE id=%s", (rid,))
+            msg = f"«{r['title']}» fatta e tolta dall'elenco."
+        else:
+            prossima = piu_mesi(r["next_date"], r["months"])
+            while prossima < date.today():
+                prossima = piu_mesi(prossima, r["months"])
+            c.execute("UPDATE recurring SET next_date=%s WHERE id=%s", (prossima, rid))
+            msg = f"«{r['title']}» fatta: la prossima volta è il {prossima:%d/%m/%Y}."
+    return RedirectResponse("/scadenze?" + urlencode({"msg": msg}) + "#ricorrenti", status_code=303)
+
+
+@app.post("/ricorrenze/{rid}/elimina")
+def ricorrenza_elimina(rid: int):
+    with pool.connection() as c:
+        c.execute("DELETE FROM recurring WHERE id=%s", (rid,))
+    return RedirectResponse("/scadenze?msg=Scadenza+eliminata#ricorrenti", status_code=303)
+
+
+# ---------------------------------------------------------------- v3.2: calendario per il telefono
+def _ics_testo(t: str) -> str:
+    return t.replace("\\", "\\\\").replace(";", "\\;").replace(",", "\\,").replace("\n", "\\n")
+
+
+def _ics_righe(righe: list[str]) -> str:
+    """Spezza le righe lunghe come vuole lo standard (75 byte) e usa CRLF."""
+    out = []
+    for r in righe:
+        b = r.encode("utf-8")
+        while len(b) > 74:
+            taglio = 74
+            while (b[taglio] & 0xC0) == 0x80:
+                taglio -= 1
+            out.append(b[:taglio].decode("utf-8"))
+            b = b" " + b[taglio:]
+        out.append(b.decode("utf-8"))
+    return "\r\n".join(out) + "\r\n"
+
+
+@app.get("/calendario/{token}.ics")
+def calendario(token: str, request: Request, download: int = 0):
+    with pool.connection() as c:
+        if not secrets.compare_digest(token, token_calendario(c)):
+            return Response("Link del calendario non valido o cambiato.", status_code=404, media_type="text/plain")
+        docs = c.execute("""SELECT id, title, expiry, remind_days FROM documents
+                            WHERE deleted_at IS NULL AND expiry IS NOT NULL AND NOT expiry_off""").fetchall()
+        ric = c.execute("SELECT * FROM recurring").fetchall()
+    base = indirizzo_pubblico(request)
+    adesso = datetime.utcnow().strftime("%Y%m%dT%H%M%SZ")
+    r = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Tabularium//Scadenze//IT", "CALSCALE:GREGORIAN",
+         "METHOD:PUBLISH", "X-WR-CALNAME:Tabularium - Scadenze", "X-WR-TIMEZONE:Europe/Rome",
+         "REFRESH-INTERVAL;VALUE=DURATION:PT6H", "X-PUBLISHED-TTL:PT6H"]
+
+    def evento(uid, giorno, titolo, desc, link, avviso, regola=""):
+        r.extend(["BEGIN:VEVENT", f"UID:{uid}", f"DTSTAMP:{adesso}",
+                  f"DTSTART;VALUE=DATE:{giorno:%Y%m%d}",
+                  f"DTEND;VALUE=DATE:{giorno + timedelta(days=1):%Y%m%d}",
+                  f"SUMMARY:{_ics_testo(titolo)}", f"DESCRIPTION:{_ics_testo(desc)}", f"URL:{link}",
+                  "TRANSP:TRANSPARENT"])
+        if regola:
+            r.append(regola)
+        r.extend(["BEGIN:VALARM", "ACTION:DISPLAY", f"DESCRIPTION:{_ics_testo(titolo)}",
+                  f"TRIGGER:-P{avviso}DT15H", "END:VALARM", "END:VEVENT"])
+
+    for d in docs:
+        evento(f"doc-{d['id']}-{d['expiry']:%Y%m%d}@tabularium", d["expiry"], "Scade: " + d["title"],
+               "Documento in Tabularium", f"{base}/doc/{d['id']}", min(d["remind_days"], 30))
+    for x in ric:
+        regola = f"RRULE:FREQ=MONTHLY;INTERVAL={x['months']}" if x["months"] else ""
+        evento(f"ric-{x['id']}@tabularium", x["next_date"], x["title"],
+               (x["notes"] or "Scadenza ricorrente") + " - quando l'hai fatta, segnala in Tabularium.",
+               f"{base}/scadenze", min(x["remind_days"], 30), regola)
+    r.append("END:VCALENDAR")
+    intest = {"Cache-Control": "no-cache"}
+    if download:
+        intest["Content-Disposition"] = 'attachment; filename="Tabularium-scadenze.ics"'
+    return Response(_ics_righe(r), media_type="text/calendar; charset=utf-8", headers=intest)
+
+
+@app.post("/calendario/rigenera")
+def calendario_rigenera():
+    with pool.connection() as c:
+        imp_scrivi(c, cal_token=secrets.token_hex(16))
+    return RedirectResponse("/scadenze?" + urlencode(
+        {"msg": "Nuovo link del calendario creato: quello vecchio non funziona più. Aggiungi di nuovo il calendario sui telefoni."})
+        + "#calendario", status_code=303)
+
+
+# ---------------------------------------------------------------- v3.2: stato del sistema
+BACKUP_PATH = Path(os.environ.get("TAB_BACKUP_PATH") or (ARCHIVIO.parent / "backup"))
+_STATO_CACHE: dict = {"t": 0.0, "v": None}
+
+
+def _gb(n: float) -> str:
+    return f"{n / 1024 ** 3:.1f} GB".replace(".", ",")
+
+
+def stato_sistema() -> list[dict]:
+    """Controlli della pagina «Stato del sistema». livello: ok, attenzione, errore, info."""
+    out = []
+    def voce(livello, titolo, testo, aiuto=""):
+        out.append({"livello": livello, "titolo": titolo, "testo": testo, "aiuto": aiuto})
+    # spazio
+    try:
+        du = shutil.disk_usage(ARCHIVIO)
+        lib = du.free / du.total
+        liv = "errore" if lib < 0.05 or du.free < 2 * 1024 ** 3 else "attenzione" if lib < 0.15 else "ok"
+        voce(liv, "Spazio per i documenti",
+             f"Liberi {_gb(du.free)} su {_gb(du.total)} ({lib:.0%}).",
+             "" if liv == "ok" else "Lo spazio sta finendo: svuota il cestino, elimina le versioni vecchie "
+             "o aggiungi spazio al disco dei dati.")
+    except Exception as e:
+        voce("errore", "Spazio per i documenti", f"Non riesco a leggere la cartella dei documenti: {e}")
+    # archivio
+    try:
+        with pool.connection() as c:
+            n = c.execute("""SELECT count(*) AS n, coalesce(sum(size),0) AS b,
+                                    count(*) FILTER (WHERE ocr_state IN ('todo','work')) AS da_leggere,
+                                    count(*) FILTER (WHERE ocr_state='fail') AS falliti
+                             FROM documents WHERE deleted_at IS NULL""").fetchone()
+            imp = imp_leggi(c)
+            posta_ok = posta_pronta(posta_leggi(c))
+        voce("info", "Archivio", f"{n['n']} {'documento' if n['n'] == 1 else 'documenti'}, "
+             + f"{n['b'] / 1024 ** 2:.1f}".replace(".", ",") + " MB.")
+        if n["da_leggere"]:
+            voce("info", "Lettura del testo", f"{n['da_leggere']} documenti in attesa di essere letti: "
+                 "ci pensa Tabularium da solo, un documento alla volta.")
+        if n["falliti"]:
+            voce("attenzione", "Lettura del testo", f"{n['falliti']} documenti non sono stati letti.",
+                 "Cercali nell'archivio e usa «Rileggi il testo», oppure caricali di nuovo con una foto più nitida.")
+        voce("ok" if imp.get("ntfy_on") == "1" else "attenzione", "Avvisi sul telefono",
+             "Attivi." if imp.get("ntfy_on") == "1" else "Spenti: non riceverai gli avvisi delle scadenze.",
+             "" if imp.get("ntfy_on") == "1" else "Attivali nella pagina «Avvisi sul telefono».")
+        voce("ok" if posta_ok else "info", "Posta in uscita",
+             "Configurata." if posta_ok else "Non configurata: servirebbe per il riepilogo mensile e per inviare documenti.")
+    except Exception as e:
+        voce("errore", "Database", f"Il database non risponde: {e}")
+    # backup
+    copie = sorted(list(BACKUP_PATH.glob("db/tabularium_*")), key=lambda p: p.stat().st_mtime) \
+        if BACKUP_PATH.exists() else []
+    if not BACKUP_PATH.exists():
+        voce("attenzione", "Backup", "Non vedo la cartella dei backup da qui.",
+             "Su Linux serve il file docker-compose.yml della versione 3.2 (aggiorna tutti i file, non solo app).")
+    elif not copie:
+        voce("errore", "Backup", "Non c'è ancora nessun backup.",
+             "Il backup parte da solo ogni giorno. Per farne uno subito: BACKUP.BAT su Windows, "
+             "sudo ./backup.sh su Linux.")
+    else:
+        ultimo = datetime.fromtimestamp(copie[-1].stat().st_mtime)
+        ore = (datetime.now() - ultimo).total_seconds() / 3600
+        liv = "ok" if ore < 50 else "errore"
+        voce(liv, "Backup", f"Ultimo backup il {ultimo:%d/%m/%Y alle %H:%M}; copie conservate: {len(copie)}.",
+             "" if liv == "ok" else "Il backup di ogni giorno non sta funzionando: controlla che il computer "
+             "resti acceso e guarda il registro del backup.")
+    for registro in (BACKUP_PATH / "backup.log", ARCHIVIO.parent.parent / "log" / "backup.log"):
+        try:
+            if registro.exists():
+                riga = [x for x in registro.read_text(encoding="utf-8", errors="replace").splitlines() if x.strip()][-1:]
+                if riga and "ERRORE" in riga[0].upper():
+                    voce("errore", "Ultimo backup non riuscito", riga[0][-200:],
+                         "Prova a lanciare il backup a mano e leggi il messaggio di errore.")
+                break
+        except Exception:
+            pass
+    # computer Linux (file scritto ogni notte da backup.sh)
+    host = BACKUP_PATH / "stato-host.json"
+    if PIATTAFORMA == "Linux":
+        try:
+            h = json.loads(host.read_text(encoding="utf-8"))
+            quando = datetime.fromisoformat(h["quando"])
+            if not h.get("dati_montato", True):
+                voce("errore", "Disco dei dati", "Il disco dei dati non risulta agganciato a /dati.",
+                     "Non caricare documenti. Sulla macchina Linux scrivi: findmnt /dati e lsblk, poi sudo mount -a.")
+            elif h.get("disco"):
+                voce("ok", "Disco dei dati", f"/dati è sul disco {h['disco']}.")
+            agg, sic = int(h.get("aggiornamenti", 0)), int(h.get("sicurezza", 0))
+            if agg:
+                voce("attenzione" if sic or agg >= 20 else "info", "Aggiornamenti di Ubuntu",
+                     f"{agg} aggiornamenti in attesa" + (f", di cui {sic} di sicurezza." if sic else "."),
+                     "Fai uno snapshot della macchina virtuale, poi: sudo apt update && sudo apt upgrade -y")
+            else:
+                voce("ok", "Aggiornamenti di Ubuntu", "Il sistema è aggiornato.")
+            if h.get("riavvio"):
+                voce("attenzione", "Riavvio richiesto", "Ubuntu chiede un riavvio per finire gli aggiornamenti.",
+                     "Quando non usa nessuno Tabularium: sudo reboot")
+            if (datetime.now() - quando).days >= 3:
+                voce("attenzione", "Controllo del computer", f"Ultimo controllo il {quando:%d/%m/%Y}.",
+                     "Il controllo avviene insieme al backup notturno: verifica che il backup funzioni.")
+        except FileNotFoundError:
+            voce("info", "Controllo del computer", "Il primo controllo di dischi e aggiornamenti arriva con il backup "
+                 "di stanotte.", "Per averlo subito, sulla macchina Linux: cd ~/tabularium && sudo ./backup.sh")
+        except Exception:
+            pass
+    return out
+
+
+def stato_in_breve() -> str:
+    """'errore', 'attenzione' o 'ok' (con 10 minuti di memoria, per non rallentare le pagine)."""
+    if time.time() - _STATO_CACHE["t"] > 600 or _STATO_CACHE["v"] is None:
+        try:
+            livelli = {v["livello"] for v in stato_sistema()}
+            _STATO_CACHE["v"] = "errore" if "errore" in livelli else "attenzione" if "attenzione" in livelli else "ok"
+        except Exception:
+            _STATO_CACHE["v"] = "ok"
+        _STATO_CACHE["t"] = time.time()
+    return _STATO_CACHE["v"]
+
+
+def avviso_stato(imp: dict) -> None:
+    """Una volta al giorno: se qualcosa non va, avvisa sul telefono."""
+    if imp.get("ntfy_on") != "1" or imp.get("stato_avviso") == f"{date.today()}":
+        return
+    errori = [v for v in stato_sistema() if v["livello"] == "errore"]
+    with pool.connection() as c:
+        imp_scrivi(c, stato_avviso=f"{date.today()}")
+    if errori:
+        try:
+            ntfy_invia(imp, "Tabularium: qualcosa non va",
+                       "; ".join(f"{v['titolo']}: {v['testo']}" for v in errori)[:900],
+                       f"{imp['ntfy_url'].rstrip('/')}/stato", urgente=True)
+        except Exception:
+            pass
+
+
+@app.get("/stato")
+def stato(request: Request):
+    _STATO_CACHE["t"] = 0
+    voci = stato_sistema()
+    _STATO_CACHE.update(t=time.time(), v="errore" if any(v["livello"] == "errore" for v in voci) else "ok")
+    return templates.TemplateResponse(request, "stato.html", ctx(request, voci=voci, sel="st"))
 
 
 # ---------------------------------------------------------------- avvisi
@@ -2088,6 +2625,8 @@ def testo_riepilogo(c) -> tuple[str, int]:
            ORDER BY expiry""").fetchall()
     imp = imp_leggi(c)
     base = imp["ntfy_url"].rstrip("/")
+    ric = c.execute("""SELECT id, title, next_date, (next_date - CURRENT_DATE) AS giorni FROM recurring
+                       WHERE next_date <= CURRENT_DATE + 62 ORDER BY next_date""").fetchall()
     scaduti = [r for r in righe if r["giorni"] < 0]
     presto = [r for r in righe if r["giorni"] >= 0]
     parti = [f"Riepilogo delle scadenze di {date.today():%m/%Y}.", ""]
@@ -2102,8 +2641,14 @@ def testo_riepilogo(c) -> tuple[str, int]:
         parti.append("")
     if not righe:
         parti += ["Nessun documento scaduto o in scadenza nei prossimi due mesi.", ""]
+    if ric:
+        parti.append("SCADENZE RICORRENTI (bollo, revisione, ISEE...)")
+        parti += [f"- {r['title']}: " + (f"era il {r['next_date']:%d/%m/%Y}, da segnare come fatta"
+                                         if r["giorni"] < 0 else f"il {r['next_date']:%d/%m/%Y} (tra {r['giorni']} giorni)")
+                  for r in ric]
+        parti.append("")
     parti.append(f"Tutte le scadenze: {base}/scadenze")
-    return "\n".join(parti), len(righe)
+    return "\n".join(parti), len(righe) + len(ric)
 
 
 def destinatari_riepilogo(c, imp: dict) -> list[str]:
@@ -2246,7 +2791,9 @@ def elimina_esempi():
 # ---------------------------------------------------------------- famiglie
 @app.get("/famiglie")
 def famiglie(request: Request, msg: str = ""):
-    return templates.TemplateResponse(request, "famiglie.html", ctx(request, msg=msg, sel="f"))
+    with pool.connection() as c:
+        auto = imp_leggi(c).get("classifica_auto") == "1"
+    return templates.TemplateResponse(request, "famiglie.html", ctx(request, msg=msg, sel="f", auto=auto))
 
 
 @app.post("/famiglie")
@@ -2280,6 +2827,29 @@ async def nuova_famiglia(request: Request):
             else:
                 c.execute("""INSERT INTO families (name, fields) VALUES (%s,%s)
                              ON CONFLICT (name) DO UPDATE SET fields=EXCLUDED.fields""", (nome, campi))
+    return RedirectResponse("/famiglie?" + urlencode({"msg": msg}), status_code=303)
+
+
+@app.post("/classifica")
+async def classifica_impostazioni(request: Request):
+    form = await request.form()
+    azione = str(form.get("azione", ""))
+    with pool.connection() as c:
+        if azione == "salva":
+            imp_scrivi(c, classifica_auto="1" if form.get("auto") == "1" else "0")
+            msg = "Impostazione salvata."
+        else:
+            ids = [r["id"] for r in c.execute(
+                """SELECT d.id FROM documents d WHERE d.deleted_at IS NULL AND d.suggest IS NULL
+                   AND (d.family_id IS NULL OR NOT EXISTS (SELECT 1 FROM doc_tags dt WHERE dt.doc_id=d.id))
+                   ORDER BY d.id""").fetchall()]
+            n_p = n_a = 0
+            for i in ids:
+                esito = classifica_doc(c, i)
+                n_p += esito == "proposta"
+                n_a += esito == "applicata"
+            msg = f"Controllati {len(ids)} documenti: {n_p} proposte da confermare"
+            msg += f", {n_a} classificati da soli." if n_a else "."
     return RedirectResponse("/famiglie?" + urlencode({"msg": msg}), status_code=303)
 
 

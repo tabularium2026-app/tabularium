@@ -5,6 +5,29 @@
 <p class="avviso" role="status">Questo documento è nel cestino (eliminato il {{ doc.deleted_at.strftime('%d/%m/%Y') }}).
   <form method="post" action="/cestino/{{ doc.id }}/ripristina" style="display:inline"><button class="btn piccolo" type="submit">Ripristina</button></form></p>
 {% endif %}
+{% if doc.suggest and puo_scrivere and not doc.deleted_at %}
+{% set p = doc.suggest %}
+<div class="riquadro proposta" role="status">
+  {% if p.applicata %}
+  <p><strong>Classificato da Tabularium.</strong>
+    {% if p.family %}Famiglia «{{ p.family }}»{% endif %}{% if p.family and p.tags %}, {% endif %}{% if p.tags %}etichette {{ p.tags|join(', ') }}{% endif %}{% if p.title %}, titolo «{{ p.title }}»{% endif %}.
+    {% if p.simile %}<span class="meta">È simile a <a href="/doc/{{ p.simile.id }}">{{ p.simile.title }}</a>.</span>{% endif %}</p>
+  <form method="post" action="/doc/{{ doc.id }}/proposta" class="azioni">
+    <button class="btn piccolo" name="azione" value="ok" type="submit">Va bene</button>
+    <button class="btn vuoto piccolo" name="azione" value="togli" type="submit">Togli la classificazione</button>
+  </form>
+  {% else %}
+  <p><strong>Proposta di Tabularium:</strong>
+    {% if p.family %}famiglia «{{ p.family }}»{% endif %}{% if p.family and p.tags %}, {% endif %}{% if p.tags %}etichette {{ p.tags|join(', ') }}{% endif %}{% if p.title %}, titolo «{{ p.title }}»{% endif %}.
+    {% if p.simile %}<span class="meta">Il documento è simile a <a href="/doc/{{ p.simile.id }}">{{ p.simile.title }}</a>.</span>{% endif %}</p>
+  <form method="post" action="/doc/{{ doc.id }}/proposta" class="azioni">
+    <button class="btn piccolo" name="azione" value="accetta" type="submit">Va bene</button>
+    <button class="btn vuoto piccolo" name="azione" value="no" type="submit">No, grazie</button>
+  </form>
+  <p class="meta">Puoi anche correggere a mano qui sotto e premere «Salva»: la proposta sparisce.</p>
+  {% endif %}
+</div>
+{% endif %}
 <div class="doc">
   <section>
     <div class="anteprima">

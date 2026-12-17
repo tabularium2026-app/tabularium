@@ -2,7 +2,10 @@
 {% block title %}Scadenze - Tabularium{% endblock %}
 {% block corpo %}
 <h1>Scadenze</h1>
-<p class="meta">Tabularium ti avvisa quando mancano meno giorni di quelli indicati nel documento (di solito 3 mesi). La data si imposta nella pagina del documento: per le carte d'identità e i PDF con la data stampata la legge da solo.</p>
+<p class="meta">Qui trovi le scadenze dei documenti e quelle che si ripetono, come il bollo o la revisione dell'auto. Tabularium ti avvisa sul telefono quando si avvicinano.</p>
+
+<h2>Documenti</h2>
+<p class="meta">La data si imposta nella pagina del documento: per le carte d'identità e i PDF con la data stampata la legge da solo.</p>
 {% if righe %}
 <table class="tab">
   <thead><tr><th>Documento</th><th>Famiglia</th><th>Scadenza</th><th>Stato</th></tr></thead>
@@ -24,4 +27,83 @@
 {% else %}
   <p class="vuoto-msg">Nessun documento ha ancora una scadenza. Apri un documento, per esempio una carta d'identità o una polizza, e inserisci la data di scadenza.</p>
 {% endif %}
+
+<h2 id="ricorrenti">Scadenze che si ripetono</h2>
+<p class="meta">Per le cose da fare a intervalli fissi: bollo, revisione, ISEE, 730, controllo della caldaia. Quando l'hai fatta premi «Fatto»: Tabularium sposta da solo la data alla volta successiva.</p>
+{% if ricorrenti %}
+<table class="tab">
+  <thead><tr><th>Cosa</th><th>Quando</th><th>Si ripete</th><th>Stato</th>{% if puo_scrivere %}<th></th>{% endif %}</tr></thead>
+  <tbody>
+  {% for r in ricorrenti %}
+    <tr>
+      <td><strong>{{ r.title }}</strong>{% if r.notes %}<br><span class="meta">{{ r.notes }}</span>{% endif %}</td>
+      <td>{{ r.next_date.strftime('%d/%m/%Y') }}</td>
+      <td>{{ ogni[r.months] }}</td>
+      <td><span class="st-{{ r.stato }}">
+        {% if r.giorni < 0 %}Era {{ -r.giorni }} {{ 'giorno' if r.giorni == -1 else 'giorni' }} fa
+        {% elif r.giorni == 0 %}Oggi
+        {% elif r.stato == 'presto' %}Tra {{ r.giorni }} {{ 'giorno' if r.giorni == 1 else 'giorni' }}
+        {% else %}Tra {{ r.giorni }} giorni{% endif %}</span></td>
+      {% if puo_scrivere %}
+      <td><div class="azioni">
+        <form method="post" action="/ricorrenze/{{ r.id }}/fatto"><button class="btn piccolo" type="submit" title="{{ 'Fatta: toglila dall\'elenco' if r.months == 0 else 'Fatta: sposta la data alla prossima volta' }}">Fatto</button></form>
+        <a class="btn vuoto piccolo" href="/scadenze?modifica={{ r.id }}#nuova">Modifica</a>
+        <form method="post" action="/ricorrenze/{{ r.id }}/elimina" onsubmit="return confirm('Eliminare questa scadenza?');"><button class="btn pericolo piccolo" type="submit">Elimina</button></form>
+      </div></td>
+      {% endif %}
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}
+  <p class="vuoto-msg">Non hai ancora scadenze che si ripetono.{% if puo_scrivere %} Aggiungi la prima qui sotto: per esempio il bollo dell'auto.{% endif %}</p>
+{% endif %}
+
+{% if puo_scrivere %}
+<form method="post" action="/ricorrenze" class="riquadro" id="nuova" style="max-width:560px;margin-top:1rem">
+  <h3 style="margin-top:0">{{ 'Modifica la scadenza' if mod else 'Aggiungi una scadenza che si ripete' }}</h3>
+  {% if mod %}<input type="hidden" name="id" value="{{ mod.id }}">{% endif %}
+  <label class="campo">Cosa scade
+    <input name="title" list="tipi-ricorrenti" required maxlength="200" value="{{ mod.title if mod else '' }}" placeholder="Per esempio: Bollo auto Fiat Panda">
+    <datalist id="tipi-ricorrenti">{% for t, m in tipi %}<option value="{{ t }}" data-mesi="{{ m }}">{% endfor %}</datalist>
+  </label>
+  <label class="campo">Prossima scadenza<input type="date" name="next_date" required value="{{ mod.next_date.isoformat() if mod else '' }}"></label>
+  <label class="campo">Si ripete
+    <select name="months" id="ric-mesi">
+      {% for m, testo in ogni.items() %}<option value="{{ m }}" {{ 'selected' if (mod and mod.months == m) or (not mod and m == 12) }}>{{ testo }}</option>{% endfor %}
+    </select>
+  </label>
+  <label class="campo">Avvisami
+    <select name="remind_days">
+      {% for g, testo in [(1, '1 giorno prima'), (7, '1 settimana prima'), (15, '15 giorni prima'), (30, '1 mese prima'), (60, '2 mesi prima'), (90, '3 mesi prima')] %}
+      <option value="{{ g }}" {{ 'selected' if (mod and mod.remind_days == g) or (not mod and g == 30) }}>{{ testo }}</option>{% endfor %}
+    </select>
+  </label>
+  <label class="campo">Note (facoltative)<input name="notes" maxlength="500" value="{{ mod.notes if mod else '' }}" placeholder="Per esempio: targa AB123CD, si paga online sul sito ACI"></label>
+  <button class="btn" type="submit">Salva</button>{% if mod %} <a href="/scadenze#ricorrenti">Annulla</a>{% endif %}
+</form>
+{% endif %}
+
+<h2 id="calendario">Le scadenze nel calendario del telefono</h2>
+<p class="meta">Aggiungi questo calendario al telefono: tutte le scadenze, dei documenti e ricorrenti, compaiono nel calendario e si aggiornano da sole. Il telefono deve essere collegato al Wi-Fi di casa per ricevere gli aggiornamenti.</p>
+<div class="riquadro calendario-box">
+  {% if cal_qr %}<div class="qr">{{ cal_qr|safe }}</div>{% endif %}
+  <div>
+    <p><strong>iPhone e iPad</strong>: inquadra il codice con la Fotocamera, oppure apri <a href="{{ cal_webcal }}">questo link</a> da Safari, e conferma con «Abbonati».<br>
+      <span class="meta">In alternativa: Impostazioni › App › Calendario › Account calendario › Aggiungi account › Altro › Aggiungi calendario sottoscritto, e incolla il link qui sotto.</span></p>
+    <p><strong>Android</strong>: Google Calendar non può leggere un calendario che sta nella rete di casa. Hai due strade:</p>
+    <ul class="meta">
+      <li>installa l'app gratuita <strong>ICSx⁵</strong> (su F-Droid; sul Play Store costa pochi euro), premi «+» e incolla il link qui sotto: le scadenze compaiono in Google Calendar e si aggiornano da sole;</li>
+      <li>oppure <a href="{{ cal_url }}?download=1">scarica il file del calendario</a> e aprilo con Google Calendar: è una copia, da rifare quando aggiungi scadenze nuove.</li>
+    </ul>
+    <p class="meta">Link del calendario:</p>
+    <p><code class="link-cal">{{ cal_url }}</code></p>
+    <p class="meta">Chi ha il link vede i titoli delle scadenze, non i documenti. {% if e_admin %}Se pensi che il link sia finito in mani sbagliate, crea un link nuovo: quello vecchio smette di funzionare.{% endif %}</p>
+    {% if e_admin %}
+    <form method="post" action="/calendario/rigenera" onsubmit="return confirm('Creare un link nuovo? Il calendario andrà aggiunto di nuovo su tutti i telefoni.');">
+      <button class="btn vuoto piccolo" type="submit">Crea un link nuovo</button>
+    </form>
+    {% endif %}
+  </div>
+</div>
 {% endblock %}
