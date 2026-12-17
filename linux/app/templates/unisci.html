@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}Unisci documenti - Tabularium{% endblock %}
+{% block corpo %}
+<h1>Unisci in un solo documento</h1>
+<p class="meta">Per esempio fronte e retro di una carta d'identità, o le pagine di un contratto fotografate una per una. Nasce un nuovo PDF con le pagine in questo ordine; famiglia, etichette, note, scadenza e collegamenti vengono ripresi dai documenti uniti.</p>
+<form method="post" action="/unisci" class="riquadro" style="max-width:760px">
+  <ol class="unisci-elenco">
+  {% for d in docs %}
+    <li><input type="hidden" name="ids" value="{{ d.id }}">
+      <img src="/doc/{{ d.id }}/thumb" alt=""><span><strong>{{ d.title }}</strong><br><span class="meta">{{ d.famiglia or 'Senza famiglia' }} · {{ 'PDF' if d.mime == 'application/pdf' else 'immagine' }}</span></span></li>
+  {% endfor %}
+  </ol>
+  <label class="campo">Titolo del nuovo documento<input name="titolo" value="{{ docs[0].title }}" maxlength="200" required></label>
+  <label class="spunta"><input type="checkbox" name="inverti" value="1"> Inverti l'ordine (l'ultimo diventa il primo)</label>
+  <label class="spunta"><input type="checkbox" name="raddrizza" value="1" checked> Raddrizza e ritaglia le foto (trova da solo i bordi del documento)</label>
+  {% if solo_immagini and docs|length == 2 %}
+  <label class="spunta"><input type="checkbox" name="stessa_pagina" value="1" checked> Fronte e retro sulla stessa pagina (come una fotocopia)</label>
+  {% endif %}
+  <label class="spunta"><input type="checkbox" name="cestino" value="1" checked> Metti gli originali nel cestino (si possono sempre ripristinare)</label>
+  <div class="azioni" style="margin-top:.75rem">
+    <button class="btn" type="submit">Unisci</button>
+    <a class="btn vuoto" href="/">Annulla</a>
+  </div>
+</form>
+{% endblock %}

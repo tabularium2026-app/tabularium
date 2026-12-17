@@ -305,3 +305,41 @@ code { background: var(--patina-chiara); color: var(--inchiostro); padding: .05r
 .lv-errore .stato-segno { background: var(--errore); }
 .lv-info .stato-segno { background: #5b6f7a; font-style: italic; font-family: Georgia, serif; }
 .stato-voce .meta { margin: .25rem 0 0; }
+
+/* ---------- v3.3: barra laterale richiudibile ---------- */
+.sez > summary { list-style: none; cursor: pointer; display: block; }
+.sez > summary::-webkit-details-marker { display: none; }
+.sez > summary h3 { display: flex; align-items: center; gap: .4rem; }
+.sez > summary h3::before { content: "−"; display: inline-grid; place-items: center; width: 1.15rem; height: 1.15rem;
+  border: 1px solid var(--linea); border-radius: 4px; font-size: .85rem; line-height: 1; color: var(--tenue); }
+.sez:not([open]) > summary h3::before { content: "+"; }
+.sez > summary:hover h3 { color: var(--inchiostro); }
+.sez > summary:focus-visible { outline: 2px solid var(--patina); outline-offset: 2px; border-radius: 4px; }
+.sez .conta { font-weight: 400; font-size: .8rem; }
+.sez[open] .conta { display: none; }
+.sez .allarme.piccolo { font-size: .7rem; min-width: 1.1rem; height: 1.1rem; }
+.sez[open] .allarme.piccolo { display: none; }
+.filtra { width: 100%; margin: 0 0 .4rem; padding: .35rem .5rem; font-size: .9rem; border: 1px solid var(--linea);
+  border-radius: 6px; background: var(--pietra); color: var(--inchiostro); }
+@media (max-width: 800px) {
+  .lato { align-items: center; }
+  .sez { display: flex; flex: 0 0 auto; flex-wrap: nowrap; gap: .4rem; align-items: center; }
+  .sez::details-content { display: flex; flex-wrap: nowrap; gap: .4rem; align-items: center; }
+  .sez > summary { flex: 0 0 auto; }
+  .lato .sez > summary h3 { display: flex; margin: 0; padding: .3rem .6rem; border: 1px solid var(--linea);
+    border-radius: 999px; white-space: nowrap; font-size: .85rem; }
+  .filtra { display: none; }
+}
+
+/* v3.3: pagamenti */
+.due-campi { display: flex; gap: .75rem; flex-wrap: wrap; }
+.due-campi .campo { flex: 1; min-width: 9rem; }
+.da-pagare { border-left: 4px solid #a3842a; margin-bottom: 1rem; }
+.dati-letti strong { color: var(--inchiostro); }
+
+/* v3.3: unisci */
+.unisci-elenco { padding-left: 1.4rem; }
+.unisci-elenco li { margin: .4rem 0; }
+.unisci-elenco li > img { width: 54px; height: 72px; object-fit: cover; border: 1px solid var(--linea); border-radius: 4px;
+  vertical-align: middle; margin-right: .6rem; }
+.unisci-elenco li > span { display: inline-block; vertical-align: middle; }

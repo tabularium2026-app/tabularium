@@ -43,7 +43,7 @@ fi
 set -a; . ./.env; set +a
 
 echo "==> Preparo le cartelle in ${DATI_PATH}..."
-mkdir -p "${DATI_PATH}"/{db,archivio,cache,caddy,backup}
+mkdir -p "${DATI_PATH}"/{db,archivio,cache,caddy,backup,in-arrivo}
 
 echo "==> Avvio Tabularium (la prima volta ci vuole qualche minuto)..."
 docker compose up -d --build

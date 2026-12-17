@@ -28,6 +28,35 @@
   <p class="vuoto-msg">Nessun documento ha ancora una scadenza. Apri un documento, per esempio una carta d'identità o una polizza, e inserisci la data di scadenza.</p>
 {% endif %}
 
+<h2 id="bollette">Bollette e fatture da pagare</h2>
+<p class="meta">Tabularium legge importo e data di pagamento dalle bollette e dalle fatture che carichi (si possono sempre correggere nella pagina del documento). Ti avvisa una settimana prima, il giorno prima e il giorno stesso.</p>
+{% set da_pagare = bollette|rejectattr('autopay')|list %}
+{% set addebiti = bollette|selectattr('autopay')|list %}
+{% if da_pagare %}
+<table class="tab">
+  <thead><tr><th>Documento</th><th>Importo</th><th>Entro il</th><th>Stato</th>{% if puo_scrivere %}<th></th>{% endif %}</tr></thead>
+  <tbody>
+  {% for b in da_pagare %}
+    <tr>
+      <td><a href="/doc/{{ b.id }}">{{ b.title }}</a>{% if b.pay_auto %} <span class="meta">(letta in automatico)</span>{% endif %}</td>
+      <td>{{ (('%.2f'|format(b.amount)).replace('.', ',') ~ ' €') if b.amount is not none else '-' }}</td>
+      <td>{{ b.pay_due.strftime('%d/%m/%Y') }}</td>
+      <td><span class="st-{{ 'scaduto' if b.giorni < 0 else 'presto' if b.giorni <= 7 else 'ok' }}">
+        {% if b.giorni < 0 %}Scaduta da {{ -b.giorni }} {{ 'giorno' if b.giorni == -1 else 'giorni' }}{% elif b.giorni == 0 %}Oggi{% else %}Tra {{ b.giorni }} {{ 'giorno' if b.giorni == 1 else 'giorni' }}{% endif %}</span></td>
+      {% if puo_scrivere %}<td><form method="post" action="/doc/{{ b.id }}/pagata"><button class="btn piccolo" type="submit">Pagata</button></form></td>{% endif %}
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}
+  <p class="vuoto-msg">Nessuna bolletta da pagare. Quando ne carichi una, importo e data compaiono qui da soli.</p>
+{% endif %}
+{% if addebiti %}
+<details class="meta"><summary>Con addebito automatico sul conto: {{ addebiti|length }}</summary>
+  <ul>{% for b in addebiti %}<li><a href="/doc/{{ b.id }}">{{ b.title }}</a>{% if b.amount is not none %}, {{ ('%.2f'|format(b.amount)).replace('.', ',') }} €{% endif %}, addebito il {{ b.pay_due.strftime('%d/%m/%Y') }}</li>{% endfor %}</ul>
+</details>
+{% endif %}
+
 <h2 id="ricorrenti">Scadenze che si ripetono</h2>
 <p class="meta">Per le cose da fare a intervalli fissi: bollo, revisione, ISEE, 730, controllo della caldaia. Quando l'hai fatta premi «Fatto»: Tabularium sposta da solo la data alla volta successiva.</p>
 {% if ricorrenti %}

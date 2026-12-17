@@ -193,3 +193,26 @@ document.querySelectorAll('[data-visore]').forEach(function (v) {
     if (o && o.dataset.mesi) sel.value = o.dataset.mesi;
   });
 })();
+
+// v3.3: sezioni della barra laterale che si aprono e chiudono (il browser ricorda la scelta)
+(function () {
+  var chiave = 'tab-sez-chiuse', chiuse = [];
+  try { chiuse = JSON.parse(localStorage.getItem(chiave) || '[]'); } catch (e) { chiuse = []; }
+  document.querySelectorAll('details.sez').forEach(function (d) {
+    var nome = d.dataset.sez;
+    if (chiuse.indexOf(nome) >= 0 && !d.querySelector('.voce.on')) d.open = false;
+    d.addEventListener('toggle', function () {
+      var i = chiuse.indexOf(nome);
+      if (d.open && i >= 0) chiuse.splice(i, 1);
+      if (!d.open && i < 0) chiuse.push(nome);
+      try { localStorage.setItem(chiave, JSON.stringify(chiuse)); } catch (e) {}
+    });
+    var f = d.querySelector('.filtra');
+    if (f) f.addEventListener('input', function () {
+      var t = f.value.trim().toLowerCase();
+      d.querySelectorAll('.voce').forEach(function (v) {
+        v.style.display = !t || v.textContent.toLowerCase().indexOf(t) >= 0 ? '' : 'none';
+      });
+    });
+  });
+})();

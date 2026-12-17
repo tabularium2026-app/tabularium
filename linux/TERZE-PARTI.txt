@@ -1,4 +1,4 @@
-TABULARIUM 3.2 (LINUX) - COMPONENTI DI TERZE PARTI
+TABULARIUM 3.3.1 (LINUX) - COMPONENTI DI TERZE PARTI
 ====================================================
 Tabularium (licenza AGPL-3.0, vedi LICENSE.txt) usa questi componenti, scaricati durante
 l'installazione. Ognuno resta dei suoi autori, con la sua licenza.
@@ -6,6 +6,7 @@ l'installazione. Ognuno resta dei suoi autori, con la sua licenza.
 Sistema e contenitori
   Ubuntu Server                varie licenze libere (Canonical e progetti Debian/Ubuntu)
   Docker Engine / Compose      Apache License 2.0
+  Samba (facoltativo)          GNU GPL 3.0   (solo se si lancia condividi-in-arrivo.sh)
   postgres:17 (PostgreSQL)     PostgreSQL License (simile a MIT/BSD)
   caddy:2 (Caddy)              Apache License 2.0
   python:3.12-slim (Python)    Python Software Foundation License

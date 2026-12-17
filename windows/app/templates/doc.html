@@ -28,6 +28,16 @@
   {% endif %}
 </div>
 {% endif %}
+{% if doc.pay_due and not doc.paid and not doc.autopay and puo_scrivere and not doc.deleted_at %}
+<div class="riquadro da-pagare" role="status">
+  <strong>Da pagare{% if doc.amount is not none %}: {{ ('%.2f'|format(doc.amount)).replace('.', ',') }} €{% endif %}</strong>
+  entro il {{ doc.pay_due.strftime('%d/%m/%Y') }}.
+  <form method="post" action="/doc/{{ doc.id }}/pagata" style="display:inline">
+    <input type="hidden" name="torna" value="/doc/{{ doc.id }}">
+    <button class="btn piccolo" type="submit">L'ho pagata</button>
+  </form>
+</div>
+{% endif %}
 <div class="doc">
   <section>
     <div class="anteprima">
@@ -174,6 +184,23 @@
         </label>
         <label class="spunta"><input type="checkbox" name="expiry_off" {{ 'checked' if doc.expiry_off }}> Non avvisarmi più (documento rinnovato o non più valido)</label>
       </fieldset>
+
+      <fieldset class="gruppo">
+        <legend>Pagamento (bollette e fatture)</legend>
+        <div class="due-campi">
+          <label class="campo">Importo (€)<input name="amount" inputmode="decimal" value="{{ ('%.2f'|format(doc.amount)).replace('.', ',') if doc.amount is not none else '' }}" placeholder="84,50"></label>
+          <label class="campo">Da pagare entro<input type="date" name="pay_due" value="{{ doc.pay_due or '' }}"></label>
+        </div>
+        {% if doc.pay_auto and (doc.amount is not none or doc.pay_due) %}
+          <p class="avviso-auto">Importo e data letti automaticamente dal documento: controlla e premi «Salva modifiche».</p>
+        {% endif %}
+        <label class="spunta"><input type="checkbox" name="paid" {{ 'checked' if doc.paid }}> Pagata</label>
+        <label class="spunta"><input type="checkbox" name="autopay" {{ 'checked' if doc.autopay }}> Addebito automatico sul conto (non serve il promemoria)</label>
+      </fieldset>
+      {% if doc.extra and (doc.extra.targa or doc.extra.polizza) %}
+      <p class="meta dati-letti">Letto nel documento:
+        {% if doc.extra.targa %}targa <strong>{{ doc.extra.targa }}</strong>{% endif %}{% if doc.extra.targa and doc.extra.polizza %} · {% endif %}{% if doc.extra.polizza %}polizza n. <strong>{{ doc.extra.polizza }}</strong>{% endif %}</p>
+      {% endif %}
 
       <label class="campo">Note<textarea name="notes">{{ doc.notes }}</textarea></label>
       {% if puo_scrivere %}<button class="btn" type="submit">Salva modifiche</button>{% else %}<p class="meta">Hai il ruolo di lettore: puoi guardare e inviare il documento, ma non modificarlo.</p>{% endif %}

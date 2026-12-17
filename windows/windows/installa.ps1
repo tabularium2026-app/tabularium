@@ -74,7 +74,7 @@ try {
 
     # ---------------------------------------------------------- 2. cartelle e lingua italiana
     Titolo '2/8  Preparo le cartelle e la lingua italiana'
-    foreach ($d in 'app', 'dati\archivio', 'dati\cache', 'dati\backup', 'log', 'tessdata') {
+    foreach ($d in 'app', 'dati\archivio', 'dati\cache', 'dati\backup', 'dati\in-arrivo', 'log', 'tessdata') {
         New-Item -ItemType Directory -Force -Path "$Radice\$d" | Out-Null
     }
     foreach ($lingua in 'ita', 'eng') {

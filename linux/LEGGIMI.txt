@@ -1,5 +1,5 @@
-TABULARIUM 3.2 - LINUX
-======================
+TABULARIUM 3.3.1 - LINUX
+========================
 L'archivio dei documenti di casa, per Ubuntu Server (consigliato dentro una macchina virtuale).
 Software libero, licenza GNU AGPL-3.0 (vedi LICENSE.txt e TERZE-PARTI.txt). Copyright (C) 2026 ByMe.
 
@@ -19,10 +19,10 @@ CREARE LA MACCHINA VIRTUALE (una volta sola) - i passi completi sono nel manuale
   4. Al termine entra con il tuo utente e annota l'indirizzo che compare con:  hostname -I
 
 INSTALLARE TABULARIUM
-  1. Copia Tabularium-3.2-Linux.zip nella VM (WinSCP, oppure  scp Tabularium-3.2-Linux.zip UTENTE@IP-DELLA-VM:)
+  1. Copia Tabularium-3.3.1-Linux.zip nella VM (WinSCP, oppure  scp Tabularium-3.3.1-Linux.zip UTENTE@IP-DELLA-VM:)
   2. Nella VM:
        sudo apt install -y unzip
-       unzip Tabularium-3.2-Linux.zip && cd tabularium
+       unzip Tabularium-3.3.1-Linux.zip && cd tabularium
   3. (Facoltativo) Se hai aggiunto un secondo disco virtuale per i dati:
        lsblk                                  # trova il disco, es. /dev/sdb
        sudo ./prepara-disco-dati.sh /dev/sdb
@@ -35,7 +35,7 @@ INSTALLARE TABULARIUM
 
 AGGIORNARE (i dati non si toccano)
   Copia il nuovo zip nella VM e, dalla cartella che lo contiene:
-       unzip -o Tabularium-3.2-Linux.zip
+       unzip -o Tabularium-3.3.1-Linux.zip
        cd tabularium
        docker compose up -d --build
   Il file .env, il database e i documenti in /dati restano com'erano.
@@ -69,6 +69,31 @@ HTTPS (facoltativo)
 PRIVACY
   Documenti e database restano nella VM. Gli avvisi sul telefono (se attivati) passano dal server
   pubblico ntfy.sh e contengono solo il titolo del documento e i giorni alla scadenza.
+
+NOVITA' DELLA VERSIONE 3.3.1
+  - Documenti in arrivo: pulsanti «Svuota scartati» e «Svuota importati» (i documenti in Tabularium
+    non vengono toccati) e pulizia automatica facoltativa degli originali importati da piu' di 1, 3, 6
+    o 12 mesi.
+  - Linux: le sottocartelle «scartati» e «importati» appartengono ora allo stesso utente della cartella
+    in-arrivo (quello di condividi-in-arrivo.sh), quindi si possono svuotare anche dalla cartella di rete
+    o da WinSCP. Le cartelle create dalla 3.3 vengono sistemate da sole all'avvio.
+
+NOVITA' DELLA VERSIONE 3.3
+  - Documenti in arrivo (amministratore): una cartella dove appoggiare PDF e foto, che entrano da soli
+    in Tabularium entro un minuto, e una casella e-mail letta ogni 5 minuti (allegati PDF e immagini,
+    anche solo da mittenti scelti). La cartella e':  /dati/in-arrivo
+    Per usarla dagli altri PC o dallo scanner: sudo bash condividi-in-arrivo.sh (una volta sola,
+    installa Samba): diventa la cartella di rete \\INDIRIZZO-DELLA-VM\tabularium.
+  - Bollette e fatture: importo, data entro cui pagare e addebito automatico letti dal documento.
+    Nuova sezione «Bollette e fatture da pagare» in Scadenze, pulsante «Pagata», avvisi una settimana
+    prima, il giorno prima e il giorno stesso; anche nel calendario e nel riepilogo mensile.
+    Nella scheda compaiono targa e numero di polizza quando vengono trovati nel testo.
+  - Unisci: scegli due o piu' documenti (per esempio fronte e retro) e premi «Unisci»: un solo PDF,
+    foto raddrizzate e ritagliate, fronte e retro sulla stessa pagina.
+  - Barra laterale: «+» e «-» per chiudere e riaprire Famiglie, Etichette e Gestione; casella «Filtra...»
+    quando le voci sono piu' di dieci.
+  - Aggiornamento dalla 3.2: sostituisci tutti i file e poi  docker compose up -d --build
+    (il docker-compose.yml e' cambiato: aggiunge la cartella in-arrivo).
 
 NOVITA' DELLA VERSIONE 3.2
   - Classificazione automatica: per i documenti nuovi Tabularium propone famiglia, etichette

@@ -49,7 +49,7 @@ TAB_PASSWORD = os.environ["TAB_PASSWORD"]
 TAB_SECRET = os.environ["TAB_SECRET"]
 TESSERACT = os.environ.get("TESSERACT_CMD") or shutil.which("tesseract")
 SENZA_FINESTRA = getattr(subprocess, "CREATE_NO_WINDOW", 0)  # su Windows evita le finestre nere dei programmi lanciati
-VERSION = "3.2"
+VERSION = "3.3.1"
 # Stesso codice per Windows e Linux (dalla 3.0): la piattaforma si capisce da sola o si forza con TAB_PIATTAFORMA.
 PIATTAFORMA = os.environ.get("TAB_PIATTAFORMA") or ("Windows" if os.name == "nt" else "Linux")
 
@@ -201,6 +201,34 @@ CREATE TABLE IF NOT EXISTS notif_rec (
     sent_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     PRIMARY KEY (rec_id, due, step)
 );
+
+-- versione 3.3: bollette da pagare, dati letti (targa, polizza), documenti in arrivo
+ALTER TABLE documents
+    ADD COLUMN IF NOT EXISTS amount NUMERIC(12,2),
+    ADD COLUMN IF NOT EXISTS pay_due DATE,
+    ADD COLUMN IF NOT EXISTS paid BOOLEAN NOT NULL DEFAULT FALSE,
+    ADD COLUMN IF NOT EXISTS autopay BOOLEAN NOT NULL DEFAULT FALSE,
+    ADD COLUMN IF NOT EXISTS pay_auto BOOLEAN NOT NULL DEFAULT FALSE,
+    ADD COLUMN IF NOT EXISTS extra JSONB NOT NULL DEFAULT '{}',
+    ADD COLUMN IF NOT EXISTS info_ver INT NOT NULL DEFAULT 0;
+CREATE INDEX IF NOT EXISTS documents_pay_idx ON documents (pay_due) WHERE NOT paid;
+CREATE TABLE IF NOT EXISTS notif_pay (
+    doc_id INT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+    due DATE NOT NULL,
+    step INT NOT NULL,
+    sent_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (doc_id, due, step)
+);
+CREATE TABLE IF NOT EXISTS inbox_log (
+    id SERIAL PRIMARY KEY,
+    at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    source TEXT NOT NULL,
+    name TEXT NOT NULL DEFAULT '',
+    doc_id INT REFERENCES documents(id) ON DELETE SET NULL,
+    ok BOOLEAN NOT NULL DEFAULT TRUE,
+    note TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS inbox_seen (key TEXT PRIMARY KEY, at TIMESTAMPTZ NOT NULL DEFAULT now());
 """
 
 STOP = threading.Event()
@@ -284,6 +312,105 @@ def trova_scadenza(testo: str) -> date | None:
         if valide:
             return max(valide)
     return None
+
+
+# ---------------------------------------------------------------- v3.3: bollette e dati utili
+INFO_VER = 1  # alzare quando cambia leggi_info(): i testi già letti vengono riesaminati (senza rifare l'OCR)
+_BOLLETTA_RE = re.compile(
+    r"bollett|fattura|totale\s+da\s+pagare|importo\s+da\s+pagare|da\s+pagare\s+entro|pagare\s+entro|"
+    r"avviso\s+di\s+pagamento|pago\s?pa|bollettino|importo\s+dovuto|totale\s+dovuto", re.I)
+_IMPORTO_CHIAVI = [r"totale\s+da\s+pagare", r"importo\s+da\s+pagare", r"totale\s+(?:dovuto|fattura|bolletta|documento)",
+                   r"importo\s+(?:dovuto|totale|complessivo)", r"da\s+pagare", r"totale\s+euro", r"importo"]
+_SOLDI_RE = re.compile(r"(?:€|euro|eur)?\s*(\d{1,3}(?:\.\d{3})*,\d{2}|\d+,\d{2}|\d+\.\d{2})(?!\d)\s*(?:€|euro|eur)?", re.I)
+_PAGARE_RE = re.compile(r"pagare\s+entro|da\s+pagare\s+entro|scadenza\s+(?:del\s+)?pagamento|"
+                        r"data\s+(?:di\s+)?scadenza|scadenza\s+fattura|scadenza\s+bolletta|entro\s+il|scade\s+il", re.I)
+_ADDEBITO_RE = re.compile(r"addebito\s+(?:diretto|automatico|in\s+conto|sul\s+(?:conto|c/c))|domiciliazion|"
+                          r"sepa\s+direct\s+debit|\bsdd\b|\brid\b|verr[àa]\s+addebitat", re.I)
+_TARGA_RE = re.compile(r"(?<![A-Z0-9])([A-Z]{2})\s?(\d{3})\s?([A-Z]{2})(?![A-Z0-9])")
+_POLIZZA_RE = re.compile(r"polizza\s*(?:n\.?|nr\.?|n°|numero|num\.?)?\s*[:.]?\s*([A-Z0-9][A-Z0-9/\-.]{3,24})", re.I)
+
+
+def _euro(t: str) -> float | None:
+    try:
+        return float(t.replace(".", "").replace(",", ".")) if "," in t else float(t)
+    except ValueError:
+        return None
+
+
+def leggi_info(testo: str) -> dict:
+    """Dal testo letto: se è una bolletta/fattura, importo, data entro cui pagare e addebito automatico;
+    sempre: targa e numero di polizza. Ritorna solo le chiavi trovate."""
+    out: dict = {}
+    if not testo:
+        return out
+    for m in _TARGA_RE.finditer(testo.upper()):
+        vicino = testo[max(0, m.start() - 60):m.start()].lower()
+        if "targa" in vicino or "veicolo" in vicino or "auto" in vicino or "targ" in vicino:
+            out["targa"] = "".join(m.groups())
+            break
+    m = _POLIZZA_RE.search(testo)
+    if m and re.search(r"\d", m.group(1)) and len(re.sub(r"\D", "", m.group(1))) >= 4:
+        out["polizza"] = m.group(1).strip(".-/")
+    if not _BOLLETTA_RE.search(testo) or _IDENTITA_RE.search(testo):
+        return out
+    out["bolletta"] = True
+    for chiave in _IMPORTO_CHIAVI:
+        trovato = None
+        for k in re.finditer(chiave, testo, re.I):
+            for s_ in _SOLDI_RE.finditer(testo[k.end():k.end() + 80]):
+                v = _euro(s_.group(1))
+                if v is not None and 0 < v < 100000:
+                    trovato = v
+                    break
+            if trovato:
+                break
+        if trovato:
+            out["importo"] = round(trovato, 2)
+            break
+    date_trovate = _date_nel_testo(testo)
+    oggi = date.today()
+    for k in _PAGARE_RE.finditer(testo):
+        cand = [d for pos, d in date_trovate if k.end() <= pos <= k.end() + 60
+                and oggi - timedelta(days=400) <= d <= oggi + timedelta(days=400)]
+        if cand:
+            out["entro"] = cand[0]
+            break
+    if _ADDEBITO_RE.search(testo):
+        out["addebito"] = True
+    return out
+
+
+def riesamina_info() -> None:
+    """Una volta, dopo l'aggiornamento: cerca importi, date di pagamento, targhe e polizze nei testi
+    già letti (senza rifare la lettura). Toglie la «scadenza» automatica se era la data di pagamento."""
+    while not STOP.is_set():
+        with pool.connection() as c:
+            righe = c.execute("""SELECT id, ocr_text, expiry, expiry_auto FROM documents
+                                 WHERE info_ver < %s AND ocr_state IN ('ok','fail','skip') ORDER BY id LIMIT 50""",
+                              (INFO_VER,)).fetchall()
+            if not righe:
+                return
+            for r in righe:
+                applica_info(c, r["id"], r["ocr_text"] or "")
+                c.execute("""UPDATE documents SET expiry=NULL, expiry_auto=FALSE
+                             WHERE id=%s AND expiry_auto AND expiry IS NOT NULL AND expiry = pay_due""", (r["id"],))
+
+
+def applica_info(c, doc_id: int, testo: str, scad: date | None = None) -> date | None:
+    """Salva importo, data di pagamento e dati letti. Ritorna la scadenza da usare: se la «scadenza»
+    trovata è in realtà la data entro cui pagare una bolletta, non è la scadenza del documento."""
+    info = leggi_info(testo)
+    extra = {k: info[k] for k in ("targa", "polizza") if k in info}
+    c.execute("UPDATE documents SET extra = extra || %s::jsonb, info_ver=%s WHERE id=%s",
+              (json.dumps(extra), INFO_VER, doc_id))
+    if info.get("bolletta"):
+        c.execute("""UPDATE documents SET amount = coalesce(%s, amount), pay_due = coalesce(%s, pay_due),
+                            autopay = autopay OR %s, pay_auto = TRUE
+                     WHERE id=%s AND (pay_auto OR (amount IS NULL AND pay_due IS NULL))""",
+                  (info.get("importo"), info.get("entro"), bool(info.get("addebito")), doc_id))
+        if scad and scad == info.get("entro"):
+            return None
+    return scad
 
 
 # ---------------------------------------------------------------- zona a lettura ottica (MRZ)
@@ -583,6 +710,7 @@ def elabora_ocr() -> None:
                                     ocr_text = CASE WHEN %s <> '' THEN %s ELSE ocr_text END
                              WHERE id=%s""",
                           (stato, nota, OCR_VERSION, testo, testo, doc["id"]))
+                scad = applica_info(c, doc["id"], testo, scad) if testo else scad
                 if scad:
                     c.execute(
                         """UPDATE documents SET expiry=%s, expiry_auto=TRUE
@@ -827,6 +955,28 @@ def controlla_avvisi(imp: dict | None = None) -> int:
                     c.execute("""INSERT INTO notif_sent (doc_id, expiry, step) VALUES (%s,%s,%s)
                                  ON CONFLICT DO NOTHING""", (d["id"], d["expiry"], p))
             inviati += 1
+        # v3.3: bollette da pagare (una settimana prima, il giorno prima, il giorno stesso, e una volta se scaduta)
+        for r in c.execute("""SELECT id, title, pay_due, amount, (pay_due - CURRENT_DATE) AS giorni FROM documents
+                              WHERE deleted_at IS NULL AND NOT paid AND NOT autopay AND pay_due IS NOT NULL
+                                    AND pay_due <= CURRENT_DATE + 7 AND pay_due >= CURRENT_DATE - 30""").fetchall():
+            g = r["giorni"]
+            ora = 7 if g > 1 else 1 if g == 1 else 0 if g == 0 else -1
+            if c.execute("SELECT 1 FROM notif_pay WHERE doc_id=%s AND due=%s AND step<=%s",
+                         (r["id"], r["pay_due"], ora)).fetchone():
+                continue
+            soldi = f" - {r['amount']:.2f} €".replace(".", ",") if r["amount"] is not None else ""
+            t = (f"Da pagare entro {g} giorni" if g > 1 else "Da pagare domani" if g == 1 else
+                 "Da pagare oggi" if g == 0 else "Pagamento scaduto")
+            try:
+                ntfy_invia(imp, t, f"{r['title']}{soldi} (entro il {r['pay_due']:%d/%m/%Y})",
+                           f"{imp['ntfy_url'].rstrip('/')}/doc/{r['id']}", urgente=g <= 1)
+            except Exception:
+                continue
+            for p in (7, 1, 0, -1):
+                if p >= ora:
+                    c.execute("""INSERT INTO notif_pay (doc_id, due, step) VALUES (%s,%s,%s)
+                                 ON CONFLICT DO NOTHING""", (r["id"], r["pay_due"], p))
+            inviati += 1
         # v3.2: scadenze ricorrenti
         for r in c.execute("""SELECT id, title, next_date, remind_days, (next_date - CURRENT_DATE) AS giorni
                               FROM recurring WHERE next_date - remind_days <= CURRENT_DATE
@@ -905,6 +1055,8 @@ async def lifespan(app: FastAPI):
     lavoro = threading.Thread(target=elabora_ocr, daemon=True)
     lavoro.start()
     threading.Thread(target=giro_avvisi, daemon=True).start()
+    threading.Thread(target=riesamina_info, daemon=True).start()
+    threading.Thread(target=giro_arrivo, daemon=True).start()
     yield
     STOP.set()
     pool.close()
@@ -936,7 +1088,7 @@ def check_pw(pw: str, salvata: str) -> bool:
 
 def ruolo_richiesto(metodo: str, path: str) -> str:
     """Il ruolo minimo che serve per aprire una pagina o fare un'azione."""
-    if path.startswith(("/utenti", "/avvisi", "/posta", "/famiglie", "/manutenzione", "/stato",
+    if path.startswith(("/utenti", "/avvisi", "/posta", "/famiglie", "/manutenzione", "/stato", "/arrivo",
                         "/calendario/rigenera", "/classifica")):
         return "admin"
     if re.search(r"/purge$|/versione/\d+/elimina$|^/cestino/svuota", path):
@@ -1314,11 +1466,16 @@ def ctx(request: Request, **extra) -> dict:
         ric = c.execute(
             """SELECT id, title, next_date AS expiry, (next_date - CURRENT_DATE) AS giorni FROM recurring
                WHERE next_date - remind_days <= CURRENT_DATE ORDER BY next_date""").fetchall()
+        pag = c.execute(
+            """SELECT id, title, pay_due, amount, (pay_due - CURRENT_DATE) AS giorni FROM documents
+               WHERE deleted_at IS NULL AND NOT paid AND NOT autopay AND pay_due IS NOT NULL
+                     AND pay_due <= CURRENT_DATE + 7 AND pay_due >= CURRENT_DATE - 60
+               ORDER BY pay_due""").fetchall()
         r_es = c.execute("SELECT value FROM settings WHERE key='esempi_ids'").fetchone()
     u = getattr(request.state, "utente", None)
     liv = RUOLI.get(u["role"], 0) if u else 0
-    return {"famiglie": famiglie, "tags": tags, "in_scadenza": scad, "ric_scadenza": ric,
-            "scadenze_n": len(scad) + len(ric), "utente": u, "puo_scrivere": liv >= 2,
+    return {"famiglie": famiglie, "tags": tags, "in_scadenza": scad, "ric_scadenza": ric, "pag_scadenza": pag,
+            "scadenze_n": len(scad) + len(ric) + len(pag), "utente": u, "puo_scrivere": liv >= 2,
             "stato_allarme": liv >= 3 and stato_in_breve() == "errore",
             "e_admin": liv >= 3, "n_cestino": n_cestino, "esempi": bool(r_es and r_es["value"]), **extra}
 
@@ -1470,7 +1627,11 @@ async def salva_doc(request: Request, doc_id: int):
     if giorni not in (15, 30, 60, 90, 120, 180, 365):
         giorni = 90
     spento = form.get("expiry_off") is not None
+    importo = _euro(str(form.get("amount", "")).replace("€", "").strip()) if str(form.get("amount", "")).strip() else None
+    pagare = parse_data(str(form.get("pay_due", "")))
     with pool.connection() as c:
+        c.execute("""UPDATE documents SET amount=%s, pay_due=%s, paid=%s, autopay=%s, pay_auto=FALSE WHERE id=%s""",
+                  (importo, pagare, form.get("paid") is not None, form.get("autopay") is not None, doc_id))
         defcampi = []
         if fam_id:
             r = c.execute("SELECT fields FROM families WHERE id=%s", (fam_id,)).fetchone()
@@ -1488,6 +1649,20 @@ async def salva_doc(request: Request, doc_id: int):
         salva_etichette(c, doc_id, pulisci_etichette(str(form.get("etichette", ""))))
         c.execute("UPDATE documents SET suggest=NULL WHERE id=%s", (doc_id,))  # classificato a mano
     return RedirectResponse(f"/doc/{doc_id}?msg=salvato", status_code=303)
+
+
+@app.post("/doc/{doc_id}/pagata")
+async def segna_pagata(request: Request, doc_id: int):
+    form = await request.form()
+    with pool.connection() as c:
+        r = c.execute("UPDATE documents SET paid=TRUE WHERE id=%s RETURNING title", (doc_id,)).fetchone()
+    torna = str(form.get("torna", "")) or "/scadenze#bollette"
+    if not torna.startswith("/"):
+        torna = "/scadenze#bollette"
+    sep = "&" if "?" in torna.split("#")[0] else "?"
+    base, _, anc = torna.partition("#")
+    return RedirectResponse(base + sep + urlencode({"msg": f"«{r['title'] if r else ''}» segnata come pagata."})
+                            + ("#" + anc if anc else ""), status_code=303)
 
 
 @app.post("/doc/{doc_id}/proposta")
@@ -2163,6 +2338,10 @@ def scadenze(request: Request, msg: str = "", modifica: int = 0):
                ORDER BY d.expiry_off, d.expiry""").fetchall()
         ricorrenti = c.execute(
             """SELECT *, (next_date - CURRENT_DATE) AS giorni FROM recurring ORDER BY next_date""").fetchall()
+        bollette = c.execute(
+            """SELECT id, title, pay_due, amount, autopay, pay_auto, (pay_due - CURRENT_DATE) AS giorni FROM documents
+               WHERE deleted_at IS NULL AND NOT paid AND pay_due IS NOT NULL
+                     AND pay_due >= CURRENT_DATE - 365 ORDER BY autopay, pay_due""").fetchall()
         token = token_calendario(c)
     for r in righe:
         if r["expiry_off"]:
@@ -2188,7 +2367,7 @@ def scadenze(request: Request, msg: str = "", modifica: int = 0):
         pass
     mod = next((r for r in ricorrenti if r["id"] == modifica), None)
     return templates.TemplateResponse(request, "scadenze.html", ctx(
-        request, righe=righe, ricorrenti=ricorrenti, msg=msg, sel="s", tipi=RICORRENZE_TIPO, ogni=OGNI_MESI,
+        request, righe=righe, ricorrenti=ricorrenti, bollette=bollette, msg=msg, sel="s", tipi=RICORRENZE_TIPO, ogni=OGNI_MESI,
         cal_url=cal_url, cal_webcal=cal_webcal, cal_qr=qr, mod=mod, oggi=date.today()))
 
 
@@ -2243,6 +2422,458 @@ def ricorrenza_elimina(rid: int):
     return RedirectResponse("/scadenze?msg=Scadenza+eliminata#ricorrenti", status_code=303)
 
 
+# ---------------------------------------------------------------- v3.3: documenti in arrivo (cartella e casella e-mail)
+ARRIVO = Path(os.environ.get("TAB_ARRIVO_PATH") or (ARCHIVIO.parent / "in-arrivo"))
+ESTENSIONI_OK = {".pdf", ".jpg", ".jpeg", ".png", ".heic", ".webp", ".tif", ".tiff"}
+_VISTI: dict = {}  # file della cartella: nome -> (dimensione, ora) per aspettare che la copia sia finita
+ARRIVO_BASE = {"arrivo_on": "1", "arrivo_dopo": "sposta", "imap_on": "0", "imap_host": "", "imap_port": "993",
+               "imap_sec": "ssl", "imap_user": "", "imap_pass": "", "imap_cartella": "INBOX", "imap_da": "",
+               "imap_letti": "1", "imap_ultimo": "", "imap_esito": "", "arrivo_pulizia": "0", "arrivo_pulito": ""}
+
+
+def arrivo_leggi(c) -> dict:
+    d = dict(ARRIVO_BASE)
+    d.update({k: v for k, v in imp_leggi(c).items() if k in ARRIVO_BASE})
+    return d
+
+
+def _registra(c, fonte: str, nome: str, doc_id: int | None, ok: bool = True, nota: str = "") -> None:
+    c.execute("INSERT INTO inbox_log (source, name, doc_id, ok, note) VALUES (%s,%s,%s,%s,%s)",
+              (fonte, nome[:200], doc_id, ok, nota[:300]))
+    c.execute("DELETE FROM inbox_log WHERE id NOT IN (SELECT id FROM inbox_log ORDER BY id DESC LIMIT 300)")
+
+
+def _come_arrivo(p: Path) -> None:
+    """v3.3.1: su Linux le cartelle create da Tabularium (che gira come root) diventano dello stesso
+    proprietario di «in-arrivo», così si possono svuotare dalla condivisione di rete o con WinSCP."""
+    if os.name == "nt":
+        return
+    try:
+        st = ARRIVO.stat()
+        if st.st_uid != 0 and (p.stat().st_uid != st.st_uid or p.stat().st_gid != st.st_gid):
+            os.chown(p, st.st_uid, st.st_gid)
+            if p.is_dir():
+                os.chmod(p, 0o775)
+    except Exception:
+        pass
+
+
+def _cartella(c_: Path) -> Path:
+    nuove = []
+    q = c_
+    while not q.exists() and q != ARRIVO and ARRIVO in q.parents:
+        nuove.append(q)
+        q = q.parent
+    c_.mkdir(parents=True, exist_ok=True)
+    for q in nuove:
+        _come_arrivo(q)
+    return c_
+
+
+def sistema_permessi_arrivo() -> None:
+    """Una volta all'avvio: rimette a posto proprietario di «scartati» e «importati» (create da root nella 3.3)."""
+    for sotto in ("scartati", "importati"):
+        base = ARRIVO / sotto
+        if not base.exists():
+            continue
+        for p_ in [base, *base.rglob("*")]:
+            _come_arrivo(p_)
+
+
+def _dim_cartella(p: Path) -> tuple[int, int]:
+    n = b = 0
+    try:
+        for f in p.rglob("*"):
+            if f.is_file():
+                n += 1
+                b += f.stat().st_size
+    except Exception:
+        pass
+    return n, b
+
+
+def svuota(sotto: str) -> int:
+    base = ARRIVO / sotto
+    if sotto not in ("scartati", "importati") or not base.exists():
+        return 0
+    n = 0
+    for f in sorted(base.rglob("*"), key=lambda x: len(x.parts), reverse=True):
+        try:
+            if f.is_file() or f.is_symlink():
+                f.unlink()
+                n += 1
+            elif f.is_dir():
+                f.rmdir()
+        except Exception:
+            pass
+    return n
+
+
+def pulizia_importati(mesi: int) -> int:
+    """Elimina le cartelle mensili di «importati» più vecchie di N mesi (i documenti restano in Tabularium)."""
+    if mesi <= 0 or not (ARRIVO / "importati").exists():
+        return 0
+    oggi = date.today()
+    limite = (oggi.year * 12 + oggi.month - 1) - mesi
+    n = 0
+    for d in (ARRIVO / "importati").iterdir():
+        m = re.fullmatch(r"(\d{4})-(\d{2})", d.name)
+        if d.is_dir() and m and int(m.group(1)) * 12 + int(m.group(2)) - 1 < limite:
+            for f in d.rglob("*"):
+                if f.is_file():
+                    n += 1
+            shutil.rmtree(d, ignore_errors=True)
+    return n
+
+
+def _sposta_in(cartella: Path, f: Path) -> None:
+    _cartella(cartella)
+    dest = cartella / f.name
+    n = 1
+    while dest.exists():
+        dest = cartella / f"{f.stem} ({n}){f.suffix}"
+        n += 1
+    shutil.move(str(f), str(dest))
+
+
+def controlla_cartella(cfg: dict) -> int:
+    """Importa i file messi nella cartella «in-arrivo». Ritorna quanti ne ha importati."""
+    if cfg.get("arrivo_on") != "1":
+        return 0
+    ARRIVO.mkdir(parents=True, exist_ok=True)
+    adesso, fatti = time.time(), 0
+    for f in sorted(ARRIVO.iterdir()):
+        if not f.is_file() or f.name.startswith((".", "~$")) or f.suffix.lower() in (".tmp", ".part", ".crdownload"):
+            continue
+        try:
+            st = f.stat()
+        except OSError:
+            continue
+        prima = _VISTI.get(f.name)
+        _VISTI[f.name] = (st.st_size, adesso)
+        if not prima or prima[0] != st.st_size or adesso - st.st_mtime < 10:
+            continue  # la copia potrebbe essere ancora in corso: riprovo al prossimo giro
+        _VISTI.pop(f.name, None)
+        with pool.connection() as c:
+            if f.suffix.lower() not in ESTENSIONI_OK:
+                _sposta_in(ARRIVO / "scartati", f)
+                _registra(c, "cartella", f.name, None, False, "Tipo di file non adatto: spostato in «scartati».")
+                continue
+        try:
+            i, nuovo = salva_file(f.read_bytes(), f.name)
+            if cfg.get("arrivo_dopo") == "elimina":
+                f.unlink()
+            else:
+                _sposta_in(ARRIVO / "importati" / f"{date.today():%Y-%m}", f)
+            with pool.connection() as c:
+                _registra(c, "cartella", f.name, i, True, "" if nuovo else "Era già in archivio: non duplicato.")
+            fatti += nuovo
+        except Exception as e:
+            with pool.connection() as c:
+                _registra(c, "cartella", f.name, None, False, f"{type(e).__name__}: {e}")
+    return fatti
+
+
+def _imap(cfg: dict):
+    import imaplib
+    porta = int(cfg.get("imap_port") or 993)
+    if cfg.get("imap_sec") == "ssl":
+        m = imaplib.IMAP4_SSL(cfg["imap_host"], porta, ssl_context=ssl.create_default_context(), timeout=30)
+    else:
+        m = imaplib.IMAP4(cfg["imap_host"], porta, timeout=30)
+        if cfg.get("imap_sec") == "starttls":
+            m.starttls(ssl_context=ssl.create_default_context())
+    m.login(cfg["imap_user"], decifra(cfg.get("imap_pass", "")))
+    return m
+
+
+def _testo_intestazione(v) -> str:
+    from email.header import decode_header, make_header
+    try:
+        return str(make_header(decode_header(v or "")))
+    except Exception:
+        return str(v or "")
+
+
+def controlla_casella(cfg: dict, prova: bool = False) -> str:
+    """Legge i messaggi non letti della casella e importa gli allegati PDF e immagini. Ritorna un esito."""
+    import email
+    from email.utils import parseaddr
+    if not cfg.get("imap_host") or not cfg.get("imap_user"):
+        return "Casella non configurata."
+    permessi = [x.strip().lower() for x in re.split(r"[,;\s]+", cfg.get("imap_da", "")) if x.strip()]
+    m = _imap(cfg)
+    importati = messaggi = 0
+    try:
+        tipo, _ = m.select(cfg.get("imap_cartella") or "INBOX")
+        if tipo != "OK":
+            return f"Non trovo la cartella «{cfg.get('imap_cartella')}» nella casella."
+        tipo, dati = m.search(None, "UNSEEN")
+        numeri = dati[0].split() if tipo == "OK" and dati and dati[0] else []
+        if prova:
+            return f"Collegamento riuscito: {len(numeri)} messaggi non letti nella cartella «{cfg.get('imap_cartella') or 'INBOX'}»."
+        for n in numeri[-50:]:
+            tipo, parti = m.fetch(n, "(BODY.PEEK[])")
+            if tipo != "OK" or not parti or not isinstance(parti[0], tuple):
+                continue
+            msg = email.message_from_bytes(parti[0][1])
+            chiave = "imap:" + (msg.get("Message-ID") or hashlib.sha256(parti[0][1][:4000]).hexdigest()).strip()
+            with pool.connection() as c:
+                if c.execute("SELECT 1 FROM inbox_seen WHERE key=%s", (chiave,)).fetchone():
+                    continue
+                c.execute("INSERT INTO inbox_seen (key) VALUES (%s) ON CONFLICT DO NOTHING", (chiave,))
+            mittente = parseaddr(msg.get("From", ""))[1].lower()
+            oggetto = _testo_intestazione(msg.get("Subject", "")).strip()
+            if permessi and not any(mittente == p or mittente.endswith("@" + p.lstrip("@")) for p in permessi):
+                with pool.connection() as c:
+                    _registra(c, "e-mail", oggetto or mittente, None, False, f"Mittente {mittente} non tra quelli scelti: ignorato.")
+                continue
+            messaggi += 1
+            presi = 0
+            allegati = [pt for pt in msg.walk() if pt.get_filename() or pt.get_content_type() == "application/pdf"]
+            for pt in allegati:
+                nome = _testo_intestazione(pt.get_filename() or "allegato.pdf")
+                est = Path(nome).suffix.lower()
+                if est not in ESTENSIONI_OK and pt.get_content_type() == "application/pdf":
+                    nome, est = nome + ".pdf", ".pdf"
+                dati_f = pt.get_payload(decode=True) or b""
+                if est not in ESTENSIONI_OK or not dati_f or len(dati_f) > 30 * 1024 * 1024:
+                    continue
+                if est != ".pdf" and len(dati_f) < 15000:
+                    continue  # loghi e immagini della firma
+                titolo = oggetto if (oggetto and len(allegati) == 1) else None
+                try:
+                    i, nuovo = salva_file(dati_f, nome, titolo=titolo[:200] if titolo else None)
+                    with pool.connection() as c:
+                        _registra(c, "e-mail", f"{nome} (da {mittente})", i, True,
+                                  "" if nuovo else "Era già in archivio: non duplicato.")
+                    presi += 1
+                    importati += nuovo
+                except Exception as e:
+                    with pool.connection() as c:
+                        _registra(c, "e-mail", nome, None, False, f"{type(e).__name__}: {e}")
+            if presi and cfg.get("imap_letti") == "1":
+                m.store(n, "+FLAGS", "\\Seen")
+    finally:
+        try:
+            m.logout()
+        except Exception:
+            pass
+    return f"Messaggi nuovi esaminati: {messaggi}, documenti importati: {importati}."
+
+
+def giro_arrivo() -> None:
+    """Lavoro in background: cartella ogni 20 secondi, casella e-mail ogni 5 minuti, pulizia una volta al giorno."""
+    ultimo_imap = 0.0
+    try:
+        ARRIVO.mkdir(parents=True, exist_ok=True)
+        sistema_permessi_arrivo()
+    except Exception:
+        pass
+    while not STOP.is_set():
+        try:
+            with pool.connection() as c:
+                cfg = arrivo_leggi(c)
+            controlla_cartella(cfg)
+            oggi = f"{date.today()}"
+            if cfg.get("arrivo_pulizia", "0").isdigit() and int(cfg.get("arrivo_pulizia", "0")) > 0 \
+                    and cfg.get("arrivo_pulito") != oggi:
+                pulizia_importati(int(cfg["arrivo_pulizia"]))
+                with pool.connection() as c:
+                    imp_scrivi(c, arrivo_pulito=oggi)
+            if cfg.get("imap_on") == "1" and time.time() - ultimo_imap > 300:
+                ultimo_imap = time.time()
+                try:
+                    esito = controlla_casella(cfg)
+                except Exception as e:
+                    esito = f"ERRORE: {type(e).__name__}: {str(e)[:200]}"
+                with pool.connection() as c:
+                    imp_scrivi(c, imap_ultimo=datetime.now().strftime("%d/%m/%Y %H:%M"), imap_esito=esito)
+        except Exception:
+            pass
+        STOP.wait(20)
+
+
+@app.get("/arrivo")
+def arrivo(request: Request, msg: str = ""):
+    with pool.connection() as c:
+        cfg = arrivo_leggi(c)
+        log = c.execute("""SELECT l.*, d.title FROM inbox_log l LEFT JOIN documents d ON d.id=l.doc_id
+                           ORDER BY l.id DESC LIMIT 30""").fetchall()
+    in_attesa = 0
+    try:
+        in_attesa = sum(1 for f in ARRIVO.iterdir() if f.is_file() and not f.name.startswith("."))
+    except Exception:
+        pass
+    sc, imp_ = _dim_cartella(ARRIVO / "scartati"), _dim_cartella(ARRIVO / "importati")
+    return templates.TemplateResponse(request, "arrivo.html", ctx(
+        request, cfg=cfg, log=log, msg=msg, sel="ar", cartella=str(ARRIVO), in_attesa=in_attesa,
+        scartati=sc, importati=imp_,
+        ha_password=bool(cfg.get("imap_pass"))))
+
+
+@app.post("/arrivo")
+async def arrivo_salva(request: Request):
+    form = await request.form()
+    azione = str(form.get("azione", ""))
+    with pool.connection() as c:
+        vecchia = arrivo_leggi(c)
+        if azione == "cartella":
+            pul = str(form.get("arrivo_pulizia", "0"))
+            imp_scrivi(c, arrivo_on="1" if form.get("arrivo_on") else "0",
+                       arrivo_dopo="elimina" if form.get("arrivo_dopo") == "elimina" else "sposta",
+                       arrivo_pulizia=pul if pul in ("0", "1", "3", "6", "12") else "0", arrivo_pulito="")
+            return RedirectResponse("/arrivo?msg=salvato", status_code=303)
+        if azione in ("svuota_scartati", "svuota_importati"):
+            n = svuota(azione.split("_")[1])
+            return RedirectResponse("/arrivo?" + urlencode(
+                {"msg": f"Eliminati {n} file da «{azione.split('_')[1]}». I documenti in Tabularium non sono stati toccati."}),
+                status_code=303)
+        porta = str(form.get("imap_port", "993")).strip()
+        sec = str(form.get("imap_sec", "ssl"))
+        pw = str(form.get("imap_pass", ""))
+        imp_scrivi(c, imap_on="1" if form.get("imap_on") else "0",
+                   imap_host=str(form.get("imap_host", "")).strip(),
+                   imap_port=porta if porta.isdigit() else "993",
+                   imap_sec=sec if sec in ("ssl", "starttls", "none") else "ssl",
+                   imap_user=str(form.get("imap_user", "")).strip(),
+                   imap_pass=cifra(pw) if pw else vecchia["imap_pass"],
+                   imap_cartella=str(form.get("imap_cartella", "INBOX")).strip() or "INBOX",
+                   imap_da=str(form.get("imap_da", "")).strip()[:500],
+                   imap_letti="1" if form.get("imap_letti") else "0")
+        cfg = arrivo_leggi(c)
+    if azione in ("prova", "ora"):
+        try:
+            esito = controlla_casella(cfg, prova=(azione == "prova"))
+        except Exception as e:
+            esito = f"Collegamento non riuscito: {type(e).__name__}: {str(e)[:150]}"
+        return RedirectResponse("/arrivo?" + urlencode({"msg": esito}), status_code=303)
+    return RedirectResponse("/arrivo?msg=salvato", status_code=303)
+
+
+# ---------------------------------------------------------------- v3.3: unire più documenti (fronte e retro)
+def _immagine_pulita(path: Path, raddrizza: bool) -> Image.Image:
+    with Image.open(path) as im:
+        im = ImageOps.exif_transpose(im).convert("RGB")
+    if not raddrizza:
+        return im
+    try:
+        buf = io.BytesIO()
+        im.save(buf, "JPEG", quality=95)
+        bgr = _leggi_bgr(buf.getvalue())
+        angoli, trovato = _trova_angoli(bgr)
+        if trovato:
+            out = _raddrizza(bgr, angoli)
+            if out.shape[0] * out.shape[1] >= 0.15 * bgr.shape[0] * bgr.shape[1]:
+                return Image.fromarray(cv2.cvtColor(out, cv2.COLOR_BGR2RGB))
+    except Exception:
+        pass
+    return im
+
+
+def _jpeg(im: Image.Image) -> bytes:
+    buf = io.BytesIO()
+    im.save(buf, "JPEG", quality=90)
+    return buf.getvalue()
+
+
+def _misura(im: Image.Image, box_w: float, box_h: float) -> tuple[float, float]:
+    """Dimensioni in punti: le tessere (orizzontali, rapporto circa 1,58) a grandezza reale, il resto adattato."""
+    r = im.width / im.height
+    if 1.45 <= r <= 1.72:
+        w = 85.6 / 25.4 * 72 * 1.25  # un po' più grande del vero, ma leggibile e proporzionato
+        return w, w / r
+    k = min(box_w / im.width, box_h / im.height)
+    return im.width * k, im.height * k
+
+
+def unisci_pdf(docs, raddrizza: bool, stessa_pagina: bool) -> bytes:
+    out = fitz.open()
+    immagini = [d for d in docs if d["mime"].startswith("image/")]
+    if stessa_pagina and len(docs) == 2 and len(immagini) == 2:
+        pw, ph, m = 595, 842, 40
+        pagina = out.new_page(width=pw, height=ph)
+        y = m + 20
+        for d in docs:
+            im = _immagine_pulita(ARCHIVIO / d["path"], raddrizza)
+            w, h = _misura(im, pw - 2 * m, (ph - 2 * m - 60) / 2)
+            x = (pw - w) / 2
+            pagina.insert_image(fitz.Rect(x, y, x + w, y + h), stream=_jpeg(im))
+            y += h + 40
+    else:
+        for d in docs:
+            sorgente = ARCHIVIO / d["path"]
+            if d["mime"] == "application/pdf":
+                with fitz.open(sorgente) as src:
+                    out.insert_pdf(src)
+            elif d["mime"].startswith("image/"):
+                im = _immagine_pulita(sorgente, raddrizza)
+                larga = im.width > im.height
+                pw, ph = (842, 595) if larga else (595, 842)
+                w, h = _misura(im, pw - 56, ph - 56)
+                pagina = out.new_page(width=pw, height=ph)
+                x0, y0 = (pw - w) / 2, (ph - h) / 2
+                pagina.insert_image(fitz.Rect(x0, y0, x0 + w, y0 + h), stream=_jpeg(im))
+    dati = out.tobytes(garbage=3, deflate=True) if out.page_count else b""
+    out.close()
+    return dati
+
+
+@app.post("/unisci/scegli")
+async def unisci_scegli(request: Request):
+    form = await request.form()
+    # nell'ordine in cui sono stati caricati (di solito prima il fronte, poi il retro)
+    docs = [d for d in _doc_per_export(sorted(_ids_da_form(form)))
+            if d["mime"] == "application/pdf" or d["mime"].startswith("image/")]
+    if len(docs) < 2:
+        return RedirectResponse("/?" + urlencode({"msg": "Per unire scegli almeno due documenti PDF o immagini."}),
+                                status_code=303)
+    return templates.TemplateResponse(request, "unisci.html", ctx(
+        request, docs=docs, solo_immagini=all(d["mime"].startswith("image/") for d in docs)))
+
+
+@app.post("/unisci")
+async def unisci(request: Request):
+    form = await request.form()
+    ids = _ids_da_form(form)
+    if form.get("inverti"):
+        ids.reverse()
+    docs = [d for d in _doc_per_export(ids) if d["mime"] == "application/pdf" or d["mime"].startswith("image/")]
+    if len(docs) < 2:
+        return RedirectResponse("/", status_code=303)
+    try:
+        dati = unisci_pdf(docs, bool(form.get("raddrizza")), bool(form.get("stessa_pagina")))
+    except Exception as e:
+        return RedirectResponse("/?" + urlencode({"msg": f"Unione non riuscita: {type(e).__name__}"}), status_code=303)
+    primo = docs[0]
+    titolo = str(form.get("titolo", "")).strip()[:200] or primo["title"]
+    nuovo_id, nuovo = salva_file(dati, nome_sicuro(titolo) + ".pdf", titolo=titolo,
+                                 family_id=next((d["family_id"] for d in docs if d["family_id"]), None))
+    with pool.connection() as c:
+        scad = next((d for d in docs if d["expiry"]), None)
+        if scad:
+            c.execute("""UPDATE documents SET expiry=%s, expiry_auto=%s, remind_days=%s, expiry_off=%s
+                         WHERE id=%s""", (scad["expiry"], scad["expiry_auto"], scad["remind_days"],
+                                          scad["expiry_off"], nuovo_id))
+        c.execute("UPDATE documents SET notes=%s WHERE id=%s",
+                  ("\n".join(d["notes"] for d in docs if d["notes"]).strip(), nuovo_id))
+        nomi = []
+        for d in docs:
+            nomi += [t.strip() for t in (d["etichette"] or "").split(",") if t.strip()]
+        salva_etichette(c, nuovo_id, list(dict.fromkeys(nomi)))
+        vecchi = [d["id"] for d in docs]
+        for r in c.execute("SELECT a, b, note FROM links WHERE a = ANY(%s) OR b = ANY(%s)", (vecchi, vecchi)).fetchall():
+            altro = r["b"] if r["a"] in vecchi else r["a"]
+            if altro not in vecchi and altro != nuovo_id:
+                c.execute("INSERT INTO links (a, b, note) VALUES (%s,%s,%s) ON CONFLICT DO NOTHING",
+                          (min(altro, nuovo_id), max(altro, nuovo_id), r["note"]))
+        if form.get("cestino"):
+            c.execute("UPDATE documents SET deleted_at=now(), deleted_by=%s WHERE id = ANY(%s) AND id<>%s",
+                      (request.state.utente["username"], vecchi, nuovo_id))
+    msg = f"Uniti {len(docs)} documenti in uno solo" + (": gli originali sono nel cestino." if form.get("cestino") else ".")
+    return RedirectResponse(f"/doc/{nuovo_id}?" + urlencode({"msg": msg}), status_code=303)
+
+
 # ---------------------------------------------------------------- v3.2: calendario per il telefono
 def _ics_testo(t: str) -> str:
     return t.replace("\\", "\\\\").replace(";", "\\;").replace(",", "\\,").replace("\n", "\\n")
@@ -2271,6 +2902,8 @@ def calendario(token: str, request: Request, download: int = 0):
         docs = c.execute("""SELECT id, title, expiry, remind_days FROM documents
                             WHERE deleted_at IS NULL AND expiry IS NOT NULL AND NOT expiry_off""").fetchall()
         ric = c.execute("SELECT * FROM recurring").fetchall()
+        pag = c.execute("""SELECT id, title, pay_due, amount FROM documents WHERE deleted_at IS NULL
+                           AND NOT paid AND NOT autopay AND pay_due IS NOT NULL""").fetchall()
     base = indirizzo_pubblico(request)
     adesso = datetime.utcnow().strftime("%Y%m%dT%H%M%SZ")
     r = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Tabularium//Scadenze//IT", "CALSCALE:GREGORIAN",
@@ -2296,6 +2929,10 @@ def calendario(token: str, request: Request, download: int = 0):
         evento(f"ric-{x['id']}@tabularium", x["next_date"], x["title"],
                (x["notes"] or "Scadenza ricorrente") + " - quando l'hai fatta, segnala in Tabularium.",
                f"{base}/scadenze", min(x["remind_days"], 30), regola)
+    for x in pag:
+        soldi = f" ({x['amount']:.2f} €)".replace(".", ",") if x["amount"] is not None else ""
+        evento(f"pag-{x['id']}-{x['pay_due']:%Y%m%d}@tabularium", x["pay_due"], f"Da pagare: {x['title']}{soldi}",
+               "Bolletta o fattura in Tabularium - quando l'hai pagata premi «Pagata».", f"{base}/doc/{x['id']}", 3)
     r.append("END:VCALENDAR")
     intest = {"Cache-Control": "no-cache"}
     if download:
@@ -2641,6 +3278,14 @@ def testo_riepilogo(c) -> tuple[str, int]:
         parti.append("")
     if not righe:
         parti += ["Nessun documento scaduto o in scadenza nei prossimi due mesi.", ""]
+    pag = c.execute("""SELECT id, title, pay_due, amount FROM documents
+                       WHERE deleted_at IS NULL AND NOT paid AND NOT autopay AND pay_due IS NOT NULL
+                             AND pay_due <= CURRENT_DATE + 62 ORDER BY pay_due""").fetchall()
+    if pag:
+        parti.append("BOLLETTE E FATTURE DA PAGARE")
+        parti += [f"- {r['title']}" + (f", {r['amount']:.2f} €".replace(".", ",") if r["amount"] is not None else "")
+                  + f": entro il {r['pay_due']:%d/%m/%Y}  {base}/doc/{r['id']}" for r in pag]
+        parti.append("")
     if ric:
         parti.append("SCADENZE RICORRENTI (bollo, revisione, ISEE...)")
         parti += [f"- {r['title']}: " + (f"era il {r['next_date']:%d/%m/%Y}, da segnare come fatta"
@@ -2648,7 +3293,7 @@ def testo_riepilogo(c) -> tuple[str, int]:
                   for r in ric]
         parti.append("")
     parti.append(f"Tutte le scadenze: {base}/scadenze")
-    return "\n".join(parti), len(righe) + len(ric)
+    return "\n".join(parti), len(righe) + len(ric) + len(pag)
 
 
 def destinatari_riepilogo(c, imp: dict) -> list[str]:

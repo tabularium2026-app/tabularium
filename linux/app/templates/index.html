@@ -8,10 +8,17 @@
 {% if proposte %}
 <p class="avviso">Documenti con una proposta di classificazione: aprili uno alla volta e premi «Va bene» o «No». · <a href="/">mostra tutto</a></p>
 {% endif %}
-{% if (in_scadenza or ric_scadenza) and not q and not sel and not sel_tag and not proposte %}
+{% if (in_scadenza or ric_scadenza or pag_scadenza) and not q and not sel and not sel_tag and not proposte %}
 <section class="scadenze-box" aria-labelledby="t-scad">
   <h2 id="t-scad">Da rinnovare o da fare</h2>
   <ul>
+  {% for s in pag_scadenza %}
+    <li><a href="/doc/{{ s.id }}">{{ s.title }}</a>{% if s.amount is not none %} ({{ ('%.2f'|format(s.amount)).replace('.', ',') }} €){% endif %}:
+      <span class="st-{{ 'scaduto' if s.giorni < 0 else 'presto' }}">
+      {% if s.giorni < 0 %}da pagare entro il {{ s.pay_due.strftime('%d/%m/%Y') }}, scaduta
+      {% elif s.giorni == 0 %}da pagare oggi
+      {% else %}da pagare entro il {{ s.pay_due.strftime('%d/%m/%Y') }}{% endif %}</span></li>
+  {% endfor %}
   {% for s in ric_scadenza %}
     <li><a href="/scadenze#ricorrenti">{{ s.title }}</a>:
       <span class="st-{{ 'scaduto' if s.giorni < 0 else 'presto' }}">
@@ -79,6 +86,7 @@
   <button class="btn piccolo" type="submit" formaction="/esporta/zip" data-serve-sel title="Scarica un file ZIP con i documenti scelti e un elenco.csv da aprire con Excel">Scarica in un file ZIP</button>
   <button class="btn piccolo" type="submit" formaction="/esporta/pdf" formtarget="_blank" data-serve-sel title="Unisce i documenti in un solo PDF pronto da stampare">Stampa</button>
   <button class="btn piccolo" type="submit" formaction="/invia" data-serve-sel title="Invia i documenti scelti per e-mail">Invia per e-mail</button>
+  {% if puo_scrivere %}<button class="btn vuoto piccolo" type="submit" formaction="/unisci/scegli" data-serve-sel title="Unisce i documenti scelti (per esempio fronte e retro) in un solo PDF">Unisci</button>{% endif %}
 </div>
 <div class="vista" role="group" aria-label="Come mostrare i documenti">
   <button type="button" class="on" data-vista="griglia" aria-pressed="true" title="Mostra le copertine">&#9638; Griglia</button>

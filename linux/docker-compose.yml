@@ -38,6 +38,7 @@ services:
       TAB_SORGENTE_URL: "${TAB_SORGENTE_URL:-}"
       TAB_DONA_URL: "${TAB_DONA_URL:-}"
       TAB_BACKUP_PATH: /dati/backup
+      TAB_ARRIVO_PATH: /dati/in-arrivo
     volumes:
       - type: bind
         source: ${DATI_PATH}/archivio
@@ -52,6 +53,8 @@ services:
         target: /dati/backup
         read_only: true
         bind: {create_host_path: false}
+      # v3.3: cartella dei documenti in arrivo (creata da sola se manca)
+      - ${DATI_PATH}/in-arrivo:/dati/in-arrivo
 
   caddy:
     image: caddy:2

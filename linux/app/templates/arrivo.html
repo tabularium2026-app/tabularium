@@ -1,0 +1,98 @@
+{% extends "base.html" %}
+{% block title %}Documenti in arrivo - Tabularium{% endblock %}
+{% block corpo %}
+<h1>Documenti in arrivo</h1>
+<p class="meta">Due modi per far entrare i documenti in Tabularium senza caricarli a mano: una cartella dove appoggiare i file e una casella e-mail dove inoltrare bollette e ricevute. I documenti entrano da soli, vengono letti e, se attiva, ricevono la proposta di classificazione.</p>
+
+<form method="post" action="/arrivo" class="riquadro" style="max-width:720px">
+  <input type="hidden" name="azione" value="cartella">
+  <h2 style="margin-top:0">La cartella «in-arrivo»</h2>
+  <p>Ogni file PDF o immagine messo in questa cartella entra in Tabularium entro un minuto:</p>
+  <p><code class="link-cal">{{ cartella }}</code>{% if in_attesa %} <span class="meta">({{ in_attesa }} file in attesa)</span>{% endif %}</p>
+  {% if piattaforma == 'Windows' %}
+  <p class="meta">Sul PC di Tabularium basta copiarci i file. Per usarla anche dagli altri PC di casa o dallo scanner («scansione su cartella»), lancia una volta <strong>CONDIVIDI-IN-ARRIVO.BAT</strong> dalla cartella di installazione: la cartella diventa <strong>\\NOME-DEL-PC\Tabularium-in-arrivo</strong>.</p>
+  {% else %}
+  <p class="meta">Per raggiungerla dai PC di casa o dallo scanner («scansione su cartella»), nella macchina Linux lancia una volta <code>sudo bash condividi-in-arrivo.sh</code> dalla cartella tabularium: diventa la cartella di rete <strong>\\INDIRIZZO-DELLA-VM\tabularium</strong>, con il tuo utente Linux. Si può anche usare WinSCP.</p>
+  {% endif %}
+  <label class="spunta"><input type="checkbox" name="arrivo_on" value="1" {{ 'checked' if cfg.arrivo_on == '1' }}> Importa i file della cartella</label>
+  <label class="campo">Dopo l'importazione il file originale
+    <select name="arrivo_dopo">
+      <option value="sposta" {{ 'selected' if cfg.arrivo_dopo != 'elimina' }}>va nella sottocartella «importati» (consigliato)</option>
+      <option value="elimina" {{ 'selected' if cfg.arrivo_dopo == 'elimina' }}>viene eliminato (una copia resta in Tabularium)</option>
+    </select>
+  </label>
+  <label class="campo">Pulizia automatica di «importati»
+    <select name="arrivo_pulizia">
+      {% for v, t in [('0', 'mai: la svuoto io'), ('1', 'tieni solo il mese in corso e il precedente'), ('3', 'elimina i file importati più di 3 mesi fa'), ('6', 'elimina i file importati più di 6 mesi fa'), ('12', 'elimina i file importati più di un anno fa')] %}
+      <option value="{{ v }}" {{ 'selected' if cfg.arrivo_pulizia == v }}>{{ t }}</option>{% endfor %}
+    </select>
+  </label>
+  <p class="meta">I file di tipo diverso (Word, Excel, ZIP…) vengono messi nella sottocartella «scartati».</p>
+  <button class="btn piccolo" type="submit">Salva</button>
+</form>
+
+<div class="riquadro" style="max-width:720px;margin-top:1.25rem">
+  <h2 style="margin-top:0">Fare spazio</h2>
+  <p class="meta">Gli originali in «importati» sono già copiati dentro Tabularium; quelli in «scartati» non sono stati importati. Svuotare queste cartelle non tocca i documenti dell'archivio.</p>
+  <div class="azioni">
+    <form method="post" action="/arrivo" onsubmit="return confirm('Eliminare i {{ scartati[0] }} file della cartella «scartati»? Non si possono recuperare.');">
+      <input type="hidden" name="azione" value="svuota_scartati">
+      <button class="btn vuoto piccolo" type="submit" {{ 'disabled' if not scartati[0] }}>Svuota «scartati» ({{ scartati[0] }} file, {{ scartati[1]|dim }})</button>
+    </form>
+    <form method="post" action="/arrivo" onsubmit="return confirm('Eliminare i {{ importati[0] }} file originali della cartella «importati»? I documenti restano in Tabularium.');">
+      <input type="hidden" name="azione" value="svuota_importati">
+      <button class="btn vuoto piccolo" type="submit" {{ 'disabled' if not importati[0] }}>Svuota «importati» ({{ importati[0] }} file, {{ importati[1]|dim }})</button>
+    </form>
+  </div>
+</div>
+
+<form method="post" action="/arrivo" class="riquadro" style="max-width:720px;margin-top:1.25rem" autocomplete="off">
+  <h2 style="margin-top:0">La casella e-mail</h2>
+  <p class="meta">Consigliato: crea un indirizzo solo per Tabularium (per esempio documenti.famiglia.rossi@gmail.com) e inoltraci bollette, ricevute e referti, oppure fai mandare lì le bollette dai fornitori. Ogni 5 minuti Tabularium legge i messaggi non letti e importa gli allegati PDF e le immagini. Per Gmail serve una «password per le app», come per la posta in uscita.</p>
+  <label class="spunta"><input type="checkbox" name="imap_on" value="1" {{ 'checked' if cfg.imap_on == '1' }}> Controlla la casella ogni 5 minuti</label>
+  <div class="due-campi">
+    <label class="campo">Server IMAP<input name="imap_host" value="{{ cfg.imap_host }}" placeholder="imap.gmail.com"></label>
+    <label class="campo" style="max-width:8rem">Porta<input name="imap_port" value="{{ cfg.imap_port }}" inputmode="numeric"></label>
+  </div>
+  <label class="campo">Sicurezza
+    <select name="imap_sec">
+      <option value="ssl" {{ 'selected' if cfg.imap_sec == 'ssl' }}>SSL (porta 993, la più comune)</option>
+      <option value="starttls" {{ 'selected' if cfg.imap_sec == 'starttls' }}>STARTTLS (porta 143)</option>
+      <option value="none" {{ 'selected' if cfg.imap_sec == 'none' }}>Nessuna (sconsigliato)</option>
+    </select>
+  </label>
+  <label class="campo">Utente (di solito l'indirizzo e-mail)<input name="imap_user" value="{{ cfg.imap_user }}" autocomplete="off"></label>
+  <label class="campo">Password {% if ha_password %}<span class="meta">(salvata: lascia vuoto per non cambiarla)</span>{% endif %}<input type="password" name="imap_pass" autocomplete="new-password"></label>
+  <label class="campo">Cartella della casella<input name="imap_cartella" value="{{ cfg.imap_cartella }}"></label>
+  <label class="campo">Solo da questi mittenti (facoltativo, separati da virgola; va bene anche solo il dominio)
+    <input name="imap_da" value="{{ cfg.imap_da }}" placeholder="mario.rossi@gmail.com, enel.com, comune.piacenza.it">
+  </label>
+  <label class="spunta"><input type="checkbox" name="imap_letti" value="1" {{ 'checked' if cfg.imap_letti == '1' }}> Segna come letti i messaggi da cui ha preso documenti</label>
+  <div class="azioni" style="margin-top:.75rem">
+    <button class="btn piccolo" type="submit" name="azione" value="salva">Salva</button>
+    <button class="btn vuoto piccolo" type="submit" name="azione" value="prova">Salva e prova il collegamento</button>
+    <button class="btn vuoto piccolo" type="submit" name="azione" value="ora">Salva e controlla adesso</button>
+  </div>
+  {% if cfg.imap_ultimo %}<p class="meta">Ultimo controllo: {{ cfg.imap_ultimo }} — {{ cfg.imap_esito }}</p>{% endif %}
+  <p class="meta">La password viene conservata cifrata nel database. Gli allegati dei messaggi letti non vengono cancellati dalla casella.</p>
+</form>
+
+<h2>Ultimi arrivi</h2>
+{% if log %}
+<table class="tab">
+  <thead><tr><th>Quando</th><th>Da</th><th>File</th><th>Esito</th></tr></thead>
+  <tbody>
+  {% for r in log %}
+    <tr>
+      <td>{{ r.at.strftime('%d/%m %H:%M') }}</td>
+      <td>{{ 'Cartella' if r.source == 'cartella' else 'E-mail' }}</td>
+      <td>{% if r.doc_id and r.title %}<a href="/doc/{{ r.doc_id }}">{{ r.name }}</a>{% else %}{{ r.name }}{% endif %}</td>
+      <td><span class="st-{{ 'ok' if r.ok else 'scaduto' }}">{{ 'Importato' if r.ok else 'Non importato' }}</span>{% if r.note %}<br><span class="meta">{{ r.note }}</span>{% endif %}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p class="vuoto-msg">Ancora nessun documento arrivato da cartella o e-mail.</p>
+{% endif %}
+{% endblock %}

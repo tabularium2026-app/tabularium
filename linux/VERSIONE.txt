@@ -1,4 +1,4 @@
-Tabularium 3.2
+Tabularium 3.3.1
 Piattaforma: Linux (Ubuntu Server + Docker)
-File: Tabularium-3.2-Linux.zip
+File: Tabularium-3.3.1-Linux.zip
 Licenza: AGPL-3.0
