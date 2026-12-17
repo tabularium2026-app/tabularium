@@ -1,5 +1,5 @@
-TABULARIUM 3.0 - WINDOWS
-========================
+TABULARIUM 3.0.1 - WINDOWS
+==========================
 L'archivio dei documenti di casa, per Windows 10/11.
 
 PREREQUISITI
@@ -33,6 +33,11 @@ FILE
 DOVE STA TUTTO
   C:\Tabularium  (dati\archivio = documenti, dati\backup = copie, log\ = registri, config.env = impostazioni)
   Database PostgreSQL come servizio "postgresql-tabularium" (porta 5433, solo dal computer stesso).
+
+NOVITA' DELLA VERSIONE 3.0.1
+  - Le immagini (foto, JPG, PNG) si vedono come i PDF: riquadro scuro con barra di comandi,
+    zoom (+ / -, doppio clic, Ctrl+rotellina), «Adatta», rotazione della vista e schermo intero.
+    La rotazione della vista non modifica il file: per salvarla restano i pulsanti «Ruota».
 
 NOVITA' DELLA VERSIONE 3.0
   Windows e Linux hanno ora lo stesso numero di versione e lo stesso codice del programma.

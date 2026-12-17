@@ -1,4 +1,4 @@
-Tabularium 3.0 Windows
+Tabularium 3.0.1 Windows
 Piattaforma: Windows 10/11
-File: Tabularium-3.0-Windows.zip
-Licenza: AGPL-3.0
+File: Tabularium-3.0.1-Windows.zip
+Licenza: AGPL-3.0.1

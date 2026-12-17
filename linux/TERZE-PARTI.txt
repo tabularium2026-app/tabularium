@@ -1,5 +1,5 @@
-TABULARIUM 3.0 (LINUX) - COMPONENTI DI TERZE PARTI
-==================================================
+TABULARIUM 3.0.1 (LINUX) - COMPONENTI DI TERZE PARTI
+====================================================
 Tabularium (licenza AGPL-3.0, vedi LICENSE.txt) usa questi componenti, scaricati durante
 l'installazione. Ognuno resta dei suoi autori, con la sua licenza.
 

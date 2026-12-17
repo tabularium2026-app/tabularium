@@ -11,7 +11,18 @@
       {% if doc.mime == 'application/pdf' %}
         <iframe src="/doc/{{ doc.id }}/file" title="Anteprima di {{ doc.title }}"></iframe>
       {% elif doc.mime.startswith('image/') %}
-        <img src="/doc/{{ doc.id }}/file" alt="{{ doc.title }}">
+        <div class="visore" data-visore>
+          <div class="visore-barra" role="toolbar" aria-label="Comandi immagine">
+            <button type="button" data-az="meno" title="Riduci">&minus;</button>
+            <span class="visore-zoom" aria-live="polite">100%</span>
+            <button type="button" data-az="piu" title="Ingrandisci">+</button>
+            <button type="button" data-az="adatta" title="Adatta alla finestra">Adatta</button>
+            <span class="visore-sep"></span>
+            <button type="button" data-az="ruota" title="Ruota la vista di 90 gradi (non modifica il file)">&#8635;</button>
+            <button type="button" data-az="schermo" title="Schermo intero">&#x26F6;</button>
+          </div>
+          <div class="visore-area"><div class="visore-tela"><img src="/doc/{{ doc.id }}/file" alt="{{ doc.title }}"></div></div>
+        </div>
       {% elif doc.mime.startswith('audio/') %}
         <audio controls src="/doc/{{ doc.id }}/file"></audio>
       {% else %}

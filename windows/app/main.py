@@ -46,7 +46,7 @@ TAB_PASSWORD = os.environ["TAB_PASSWORD"]
 TAB_SECRET = os.environ["TAB_SECRET"]
 TESSERACT = os.environ.get("TESSERACT_CMD") or shutil.which("tesseract")
 SENZA_FINESTRA = getattr(subprocess, "CREATE_NO_WINDOW", 0)  # su Windows evita le finestre nere dei programmi lanciati
-VERSION = "3.0"
+VERSION = "3.0.1"
 # Stesso codice per Windows e Linux (dalla 3.0): la piattaforma si capisce da sola o si forza con TAB_PIATTAFORMA.
 PIATTAFORMA = os.environ.get("TAB_PIATTAFORMA") or ("Windows" if os.name == "nt" else "Linux")
 

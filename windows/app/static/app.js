@@ -96,3 +96,61 @@ document.querySelectorAll('[data-etichetta]').forEach(function (b) {
   });
   aggiorna();
 })();
+
+
+// Visore immagini (3.0.1): zoom, adatta, rotazione della vista, schermo intero, trascinamento
+document.querySelectorAll('[data-visore]').forEach(function (v) {
+  var area = v.querySelector('.visore-area'), tela = v.querySelector('.visore-tela');
+  var img = tela.querySelector('img'), etich = v.querySelector('.visore-zoom');
+  var scala = 1, rot = 0, adatta = true;
+  function base() {
+    var w = img.naturalWidth, h = img.naturalHeight;
+    if (rot % 180) { var t = w; w = h; h = t; }
+    var aw = area.clientWidth - 24, ah = area.clientHeight - 24;
+    return { w: w, h: h, f: Math.min(aw / w, ah / h, 1) };
+  }
+  function disegna() {
+    if (!img.naturalWidth) return;
+    var b = base();
+    if (adatta) scala = b.f;
+    var W = b.w * scala, H = b.h * scala;
+    tela.style.width = W + 'px'; tela.style.height = H + 'px';
+    img.style.width = img.naturalWidth * scala + 'px';
+    img.style.height = img.naturalHeight * scala + 'px';
+    img.style.transform = 'translate(-50%, -50%) rotate(' + rot + 'deg)';
+    etich.textContent = Math.round(scala * 100) + '%';
+  }
+  function zoom(k) { adatta = false; scala = Math.min(Math.max(scala * k, 0.05), 8); disegna(); }
+  v.querySelector('.visore-barra').addEventListener('click', function (e) {
+    var a = e.target.closest('button'); if (!a) return;
+    var az = a.dataset.az;
+    if (az === 'piu') zoom(1.25);
+    else if (az === 'meno') zoom(0.8);
+    else if (az === 'adatta') { adatta = true; disegna(); }
+    else if (az === 'ruota') { rot = (rot + 90) % 360; if (adatta) disegna(); else disegna(); }
+    else if (az === 'schermo') {
+      if (document.fullscreenElement) document.exitFullscreen();
+      else if (v.requestFullscreen) v.requestFullscreen();
+    }
+  });
+  area.addEventListener('dblclick', function () { if (adatta) zoom(2); else { adatta = true; disegna(); } });
+  area.addEventListener('wheel', function (e) {
+    if (!e.ctrlKey) return;
+    e.preventDefault(); zoom(e.deltaY < 0 ? 1.1 : 0.9);
+  }, { passive: false });
+  var x0, y0, sx, sy, giu = false;
+  area.addEventListener('pointerdown', function (e) {
+    if (e.pointerType !== 'mouse') return;
+    giu = true; x0 = e.clientX; y0 = e.clientY; sx = area.scrollLeft; sy = area.scrollTop;
+    area.classList.add('trascina');
+  });
+  window.addEventListener('pointermove', function (e) {
+    if (!giu) return;
+    area.scrollLeft = sx - (e.clientX - x0); area.scrollTop = sy - (e.clientY - y0);
+  });
+  window.addEventListener('pointerup', function () { giu = false; area.classList.remove('trascina'); });
+  img.addEventListener('dragstart', function (e) { e.preventDefault(); });
+  if (img.complete) disegna(); else img.addEventListener('load', disegna);
+  window.addEventListener('resize', function () { if (adatta) disegna(); });
+  document.addEventListener('fullscreenchange', function () { setTimeout(function () { if (adatta) disegna(); }, 50); });
+});

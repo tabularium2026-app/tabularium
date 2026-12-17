@@ -222,3 +222,16 @@ a.utente small{font-weight:400;opacity:.8}
 .pagine .cmd { flex-wrap: wrap; } .pagine .cmd button { min-width: 2.2rem; }
 a.versione { text-decoration: none; }
 a.versione:hover { text-decoration: underline; }
+
+/* Visore immagini (3.0.1): stessa resa del visualizzatore PDF */
+.visore { background: #3a3f42; border-radius: var(--raggio); overflow: hidden; display: flex; flex-direction: column; height: 75vh; }
+.visore:fullscreen { height: 100vh; border-radius: 0; }
+.visore-barra { display: flex; align-items: center; gap: .35rem; padding: .35rem .6rem; background: #2b2f31; color: #e8ecea; font-size: .9rem; }
+.visore-barra button { background: transparent; color: inherit; border: 1px solid transparent; border-radius: 4px; padding: .15rem .55rem; font: inherit; cursor: pointer; min-width: 2rem; }
+.visore-barra button:hover { border-color: #5d6a70; }
+.visore-zoom { min-width: 3.5rem; text-align: center; background: #1b2224; border-radius: 3px; padding: .1rem .3rem; }
+.visore-sep { width: 1px; height: 1.2rem; background: #5d6a70; margin: 0 .3rem; }
+.visore-area { flex: 1; overflow: auto; display: flex; cursor: grab; }
+.visore-area.trascina { cursor: grabbing; }
+.visore-tela { position: relative; margin: auto; flex: none; }
+.visore-tela img { position: absolute; left: 50%; top: 50%; max-width: none; transform-origin: center; box-shadow: 0 2px 10px rgba(0,0,0,.5); background: #fff; }
