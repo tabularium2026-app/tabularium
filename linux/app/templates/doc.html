@@ -186,6 +186,10 @@
 
       <fieldset class="gruppo">
         <legend>Scadenza e promemoria</legend>
+        {% if fz.bollette and doc.pay_due and not doc.expiry %}
+          <p class="meta">Per le bollette la data che conta è il <strong>termine di pagamento</strong>
+            ({{ doc.pay_due.strftime('%d/%m/%Y') }}), nel riquadro «Pagamento» qui sotto: è quella che compare sulla copertina e in Scadenze.</p>
+        {% endif %}
         <label class="campo">Data di scadenza<input type="date" name="expiry" value="{{ doc.expiry or '' }}"></label>
         {% if doc.expiry and doc.expiry_auto %}
           <p class="avviso-auto">Scadenza letta automaticamente dal documento. Controlla che sia giusta e premi «Salva modifiche» per confermarla.</p>
@@ -205,7 +209,7 @@
         <legend>Pagamento (bollette e fatture)</legend>
         <div class="due-campi">
           <label class="campo">Importo (€)<input name="amount" inputmode="decimal" value="{{ ('%.2f'|format(doc.amount)).replace('.', ',') if doc.amount is not none else '' }}" placeholder="84,50"></label>
-          <label class="campo">Da pagare entro<input type="date" name="pay_due" value="{{ doc.pay_due or '' }}"></label>
+          <label class="campo">Termine di pagamento<input type="date" name="pay_due" value="{{ doc.pay_due or '' }}"></label>
         </div>
         <div class="griglia-campi">
           <label class="campo">Fornitore<input name="supplier" value="{{ doc.supplier or '' }}"></label>
@@ -229,11 +233,29 @@
       <p class="meta dati-letti">Letto nel documento:
         {% if doc.extra.targa %}targa <strong>{{ doc.extra.targa }}</strong>{% endif %}{% if doc.extra.targa and doc.extra.polizza %} · {% endif %}{% if doc.extra.polizza %}polizza n. <strong>{{ doc.extra.polizza }}</strong>{% endif %}</p>
       {% endif %}
+      {% if doc.extra and doc.extra.pagato_fino %}
+      <p class="avviso-auto">Certificato di assicurazione: la copertura è pagata fino al
+        <strong>{{ doc.extra.pagato_fino[8:10] }}/{{ doc.extra.pagato_fino[5:7] }}/{{ doc.extra.pagato_fino[:4] }}</strong>.
+        È questa la data di scadenza: quando arriva il certificato della rata successiva, questo smette da solo di avvisare.</p>
+      {% endif %}
+      {% if doc.extra and doc.extra.rata and doc.extra.fraz and doc.extra.fraz < 12 %}
+      <div class="avviso-auto rate-box">
+        <p>Polizza a rate ({{ {1:'mensili',2:'bimestrali',3:'trimestrali',4:'quadrimestrali',6:'semestrali'}.get(doc.extra.fraz, 'periodiche') }}):
+          prossima rata il <strong>{{ doc.extra.rata[8:10] }}/{{ doc.extra.rata[5:7] }}/{{ doc.extra.rata[:4] }}</strong>{% if doc.extra.rata_importo %}
+          ({{ ('%.2f'|format(doc.extra.rata_importo)).replace('.', ',') }} €){% endif %}.
+          La data di scadenza qui sopra è quella del contratto (il rinnovo).</p>
+        {% if fz.ricorrenti and puo_scrivere %}
+          {% if doc.extra.rate_rec %}<p><a href="/scadenze#ricorrenti">Promemoria delle rate già creato</a></p>
+          {% else %}<button class="btn piccolo" type="submit" form="f-rate" title="Crea una scadenza che si ripete, con avviso un mese prima di ogni rata">Crea il promemoria delle rate</button>{% endif %}
+        {% endif %}
+      </div>
+      {% endif %}
 
       <label class="campo">Note<textarea name="notes">{{ doc.notes }}</textarea></label>
       {% if puo_scrivere %}<button class="btn" type="submit">Salva modifiche</button>{% else %}<p class="meta">Hai il ruolo di lettore: puoi guardare e inviare il documento, ma non modificarlo.</p>{% endif %}
      </fieldset>
     </form>
+    <form id="f-rate" method="post" action="/doc/{{ doc.id }}/rate"></form>
 
     <h2>Documenti collegati</h2>
     {% if collegati %}

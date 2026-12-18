@@ -17,11 +17,12 @@
     <input name="senders" value="{{ m.senders if m else '' }}" placeholder="alperia.eu, gruppoiren.it, enel.com"></label>
   <label class="spunta"><input type="checkbox" name="active" {{ 'checked' if not m or m.active }}> Controlla questa casella ogni 5 minuti</label>
   <label class="spunta"><input type="checkbox" name="mark_read" {{ 'checked' if not m or m.mark_read }}> Segna come letti i messaggi da cui prende documenti</label>
-  <p class="meta">La password resta cifrata nel database; i messaggi non vengono cancellati dalla casella.</p>
+  <p class="meta">La password resta cifrata nel database; i messaggi non vengono cancellati dalla casella. Tabularium legge i messaggi <strong>non letti</strong>: per prendere anche quelli già aperti (o arrivati prima di collegare la casella) usa «Recupera gli ultimi 30 giorni».</p>
   <div class="azioni" style="margin-top:.6rem">
     <button class="btn piccolo" type="submit" name="azione" value="salva">Salva</button>
     <button class="btn vuoto piccolo" type="submit" name="azione" value="prova">Salva e prova</button>
     <button class="btn vuoto piccolo" type="submit" name="azione" value="ora">Salva e controlla adesso</button>
+    {% if m %}<button class="btn vuoto piccolo" type="submit" name="azione" value="recupera" title="Riguarda tutti i messaggi degli ultimi 30 giorni, anche quelli già letti o scartati prima: i documenti già presenti non vengono duplicati">Recupera gli ultimi 30 giorni</button>{% endif %}
     {% if m %}<button class="btn pericolo piccolo" type="submit" name="azione" value="elimina" formnovalidate onclick="return confirm('Togliere questa casella da Tabularium? I documenti già importati restano.');">Togli</button>{% endif %}
   </div>
 </form>

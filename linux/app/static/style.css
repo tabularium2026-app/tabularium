@@ -373,3 +373,19 @@ code { background: var(--patina-chiara); color: var(--inchiostro); padding: .05r
 .casella > summary { cursor: pointer; }
 .casella > form { margin-top: .7rem; }
 .da-scaricare li { margin: .35rem 0; }
+.rate-box p { margin: 0 0 .4rem; }
+/* v3.4.5: testo della bolletta selezionabile e ricetta */
+.testo-bolletta { margin-top: .8rem; }
+.testo-bolletta summary { cursor: pointer; color: var(--patina); }
+pre.testo-sel { max-height: 22rem; overflow: auto; white-space: pre-wrap; font-size: .85rem; line-height: 1.45;
+  background: var(--carta); border: 1px solid var(--linea); border-radius: 8px; padding: .7rem; user-select: text; }
+.menu-sel { position: absolute; z-index: 50; max-width: 22rem; background: var(--carta); border: 1px solid var(--linea);
+  border-radius: 10px; box-shadow: 0 6px 24px rgba(0,0,0,.18); padding: .6rem; display: flex; flex-wrap: wrap; gap: .35rem; }
+.menu-sel[hidden] { display: none; }
+.menu-sel p { width: 100%; margin: 0 0 .2rem; font-size: .85rem; }
+input.appena { animation: appena 1.2s ease-out; }
+@keyframes appena { from { box-shadow: 0 0 0 4px rgba(31,111,102,.55); } to { box-shadow: 0 0 0 0 rgba(31,111,102,0); } }
+table.ricetta input { width: 100%; padding: .45rem .6rem; font: inherit; color: var(--inchiostro);
+  background: var(--carta); border: 1px solid var(--linea); border-radius: var(--raggio); }
+table.ricetta td:first-child { white-space: nowrap; }
+table.ricetta td { vertical-align: middle; }

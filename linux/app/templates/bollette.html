@@ -23,7 +23,7 @@
       </form>
     {% else %}
       {% if d.bill_note %}<p class="meta">Perché è qui: {{ d.bill_note }}.</p>{% endif %}
-      <form method="post" action="/bollette/{{ d.id }}">
+      <form method="post" action="/bollette/{{ d.id }}" id="fb{{ d.id }}">
         <div class="griglia-campi">
           {% for campo, (etichetta, tipo) in campi.items() %}
             {% set v = d[campo] %}
@@ -43,12 +43,20 @@
         <datalist id="date-{{ d.id }}">{% for x in d.date_testo %}<option value="{{ x }}">{% endfor %}</datalist>
         <datalist id="soldi-{{ d.id }}">{% for x in d.soldi_testo %}<option value="{{ x }}">{% endfor %}</datalist>
         <label class="spunta"><input type="checkbox" name="autopay" {{ 'checked' if d.autopay }}> Addebito automatico sul conto</label>
-        <p class="meta">Nei campi data e importo il browser suggerisce i valori trovati nel documento.</p>
+        <p class="meta">Nei campi data e importo il browser suggerisce i valori trovati nel documento.
+          Oppure apri qui sotto il testo della bolletta, seleziona il valore e scegli a quale dato corrisponde.</p>
         <div class="azioni">
           <button class="btn piccolo" name="azione" value="conferma" type="submit">Conferma</button>
           <button class="btn vuoto piccolo" name="azione" value="non_bolletta" type="submit">Non è una bolletta</button>
         </div>
       </form>
+      {% if d.ocr_text %}
+      <details class="testo-bolletta">
+        <summary>Indica i dati nel testo della bolletta</summary>
+        <p class="meta">Seleziona con il mouse (o tieni premuto con il dito) un valore, per esempio la data di pagamento, e scegli a quale dato corrisponde. Poi premi «Conferma»: da quel momento Tabularium sa dove cercarlo.</p>
+        <pre class="testo-sel" data-modo="valore" data-form="fb{{ d.id }}">{{ d.ocr_text[:20000] }}</pre>
+      </details>
+      {% endif %}
     {% endif %}
   </div>
 </section>
@@ -59,7 +67,9 @@
 <h2>Fornitori che Tabularium sa già leggere</h2>
 <ul class="meta">
 {% for r in ricette %}
-  <li>{{ r.supplier }} <span>(imparato il {{ r.confirmed_at.strftime('%d/%m/%Y') }})</span>
+  <li><a href="/bollette/ricetta?f={{ r.supplier|urlencode }}">{{ r.supplier }}</a>
+    <span>({{ (r.fields or {})|length }} dati imparati, il {{ r.confirmed_at.strftime('%d/%m/%Y') }})</span>
+    · <a href="/bollette/ricetta?f={{ r.supplier|urlencode }}">vedi e correggi</a> ·
     <form method="post" action="/bollette/ricetta/elimina" style="display:inline" onsubmit="return confirm('Dimenticare questo fornitore? Le sue prossime bollette torneranno da verificare.');">
       <input type="hidden" name="supplier" value="{{ r.supplier }}"><button class="link-btn" type="submit">dimentica</button>
     </form></li>

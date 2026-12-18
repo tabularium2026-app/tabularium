@@ -1,4 +1,4 @@
-TABULARIUM 3.4.1 - WINDOWS
+TABULARIUM 3.4.5 - WINDOWS
 ==========================
 L'archivio dei documenti di casa, per Windows 10/11.
 
@@ -33,6 +33,42 @@ FILE
 DOVE STA TUTTO
   C:\Tabularium  (dati\archivio = documenti, dati\backup = copie, log\ = registri, config.env = impostazioni)
   Database PostgreSQL come servizio "postgresql-tabularium" (porta 5433, solo dal computer stesso).
+
+NOVITA' DELLA VERSIONE 3.4.5
+  - Bollette da verificare: «Indica i dati nel testo della bolletta». Si seleziona un valore nel testo
+    (con il mouse o con il dito) e si sceglie a quale dato corrisponde; con «Conferma» Tabularium impara
+    l'etichetta che lo precede.
+  - Nuova pagina «vedi e correggi» per ogni fornitore imparato: etichetta di ogni dato, valore trovato
+    sull'ultima bolletta, correzione a mano o selezionando l'etichetta nel testo.
+  - Dopo una conferma o una correzione, le bollette gia' archiviate di quel fornitore lette in automatico
+    vengono rilette subito (quelle confermate a mano non vengono toccate).
+  - Le etichette si trovano anche con punteggiatura in mezzo («N. cliente:», «Fattura n.»).
+
+NOVITA' DELLA VERSIONE 3.4.4
+  - Polizze pagate a rate: nel certificato di assicurazione Tabularium legge fino a quando la copertura
+    e' pagata e usa quella data come scadenza; quando arriva il certificato della rata successiva,
+    quello vecchio smette da solo di avvisare. Nel contratto mostra frazionamento, prossima rata e
+    importo, con il pulsante «Crea il promemoria delle rate» (scadenza che si ripete).
+  - Le polizze non finiscono piu' tra le bollette da verificare.
+  - Bollette: sulla copertina compare il termine di pagamento («Da pagare entro il...» o «Addebito
+    il...»); nella scheda il campo si chiama «Termine di pagamento».
+
+NOVITA' DELLA VERSIONE 3.4.3
+  - Elenco dei documenti: nuovo pulsante «Sposta nel cestino» per i documenti scelti con la spunta
+    (per esempio gli allegati di una polizza arrivati separati). Chiede conferma due volte; i documenti
+    restano nel Cestino e si possono ripristinare. Per amministratore e redattore.
+  - Bollette Iren lette meglio (acqua e gas, ora distinte come «Iren Acqua» e «Iren Mercato»): scadenza,
+    addebito in conto «salvo buon fine», numero fattura, data di emissione scritta a parole, PDR,
+    indirizzo di fornitura.
+  - Fatture della fibra Active Network: fornitore, importo, scadenza, RID, numero e data.
+  - Dopo l'aggiornamento le bollette gia' archiviate vengono rilette da sole (senza rifare l'OCR).
+
+NOVITA' DELLA VERSIONE 3.4.2
+  - Caselle e-mail: nuovo pulsante «Recupera gli ultimi 30 giorni». Riguarda tutti i messaggi degli
+    ultimi 30 giorni, anche quelli gia' letti in Gmail o scartati prima dal filtro dei mittenti
+    (utile anche la prima volta che si collega una casella). Niente doppioni: i documenti e gli
+    avvisi gia' presenti vengono riconosciuti. Il controllo automatico continua a leggere solo i
+    messaggi non letti.
 
 NOVITA' DELLA VERSIONE 3.4.1
   - Aggiunta l'esclusione di responsabilità in italiano (qui sotto, nel README, nella pagina

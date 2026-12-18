@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block title %}Come leggere {{ ric.supplier }} - Tabularium{% endblock %}
+{% block corpo %}
+<p class="meta"><a href="/bollette">← Bollette da verificare</a></p>
+<h1>Come leggere le bollette di «{{ ric.supplier }}»</h1>
+<p class="meta">Per ogni dato Tabularium cerca queste parole (l'<strong>etichetta</strong>) e prende il valore che le segue,
+  sulla stessa riga o su quella sotto. Le ha imparate quando hai confermato una bolletta; qui puoi correggerle.
+  Se lasci vuota un'etichetta, per quel dato usa le regole generali.</p>
+{% if ultima %}
+<p class="meta">La colonna «Trovato» è la prova sull'ultima bolletta: <a href="/doc/{{ ultima.id }}">{{ ultima.title }}</a>.</p>
+{% endif %}
+<form method="post" action="/bollette/ricetta/salva" id="f-ricetta">
+  <input type="hidden" name="supplier" value="{{ ric.supplier }}">
+  <table class="tab ricetta">
+    <thead><tr><th>Dato</th><th>Etichetta da cercare</th><th>Trovato</th></tr></thead>
+    <tbody>
+    {% for r in righe %}
+      <tr>
+        <td>{{ r.nome }}</td>
+        <td><input name="e_{{ r.campo }}" data-campo="{{ r.campo }}" value="{{ r.etichetta }}" placeholder="regole generali"></td>
+        <td>{% if r.prova %}<strong>{{ r.prova }}</strong>{% elif r.etichetta %}<span class="meta">non trovato</span>{% else %}<span class="meta">–</span>{% endif %}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  <div class="azioni">
+    <button class="btn" type="submit">Salva e rileggi le bollette archiviate</button>
+  </div>
+</form>
+{% if testo %}
+<details class="testo-bolletta" open>
+  <summary>Testo dell'ultima bolletta: seleziona un'etichetta con il mouse o con il dito</summary>
+  <p class="meta">Seleziona le parole scritte <em>prima</em> del dato (per esempio «Termine di pagamento») e scegli a quale dato corrispondono.</p>
+  <pre class="testo-sel" data-modo="etichetta" data-form="f-ricetta">{{ testo }}</pre>
+</details>
+{% endif %}
+{% endblock %}

@@ -94,6 +94,15 @@ document.querySelectorAll('[data-etichetta]').forEach(function (b) {
     caselle.forEach(function (c) { c.closest('.cella').classList.toggle('scelta', c.checked); });
   }
   caselle.forEach(function (c) { c.addEventListener('change', aggiorna); });
+  // 3.4.3: cestino dei documenti scelti, con doppia conferma
+  var cest = form.querySelector('[data-cestino]');
+  if (cest) cest.addEventListener('click', function (e) {
+    var n = caselle.filter(function (c) { return c.checked; }).length;
+    var cosa = n === 1 ? 'il documento scelto' : 'i ' + n + ' documenti scelti';
+    if (!confirm('Spostare nel cestino ' + cosa + '?') ||
+        !confirm('Confermi? ' + (n === 1 ? 'Sparirà' : 'Spariranno') + ' dall\'elenco. ' +
+                 'Si possono ripristinare dal Cestino finché non viene svuotato.')) e.preventDefault();
+  });
   document.getElementById('sel-tutti').addEventListener('click', function () {
     caselle.forEach(function (c) { c.checked = true; }); aggiorna();
   });
@@ -227,3 +236,90 @@ document.querySelectorAll('[data-copia]').forEach(function (b) {
     else { campo.select(); try { document.execCommand('copy'); fatto(); } catch (e) {} }
   });
 });
+
+// v3.4.5: selezionare un valore (o un'etichetta) nel testo della bolletta e assegnarlo a un dato
+(function () {
+  var MESI = ['gennaio','febbraio','marzo','aprile','maggio','giugno','luglio','agosto','settembre','ottobre','novembre','dicembre'];
+  function inData(t) {
+    var m = t.match(/(\d{1,2})\s*[\/.\-]\s*(\d{1,2})\s*[\/.\-]\s*(\d{2,4})/);
+    var g, me, a;
+    if (m) { g = +m[1]; me = +m[2]; a = +m[3]; if (a < 100) a += 2000; }
+    else {
+      m = t.toLowerCase().match(/(\d{1,2})\s+([a-zà-ù]+)\s+(\d{4})/);
+      if (!m || MESI.indexOf(m[2]) < 0) return null;
+      g = +m[1]; me = MESI.indexOf(m[2]) + 1; a = +m[3];
+    }
+    if (me < 1 || me > 12 || g < 1 || g > 31) return null;
+    return a + '-' + (me < 10 ? '0' : '') + me + '-' + (g < 10 ? '0' : '') + g;
+  }
+  var menu = document.createElement('div');
+  menu.className = 'menu-sel'; menu.hidden = true;
+  document.body.appendChild(menu);
+  var scelto = '';
+  function chiudi() { menu.hidden = true; }
+  function voci(pre) {
+    var form = document.getElementById(pre.dataset.form);
+    if (!form) return [];
+    if (pre.dataset.modo === 'etichetta') {
+      return Array.prototype.map.call(form.querySelectorAll('input[data-campo]'), function (inp) {
+        return { nome: inp.closest('tr').cells[0].textContent.trim(), input: inp };
+      });
+    }
+    return Array.prototype.map.call(form.querySelectorAll('label.campo'), function (l) {
+      return { nome: l.firstChild.textContent.trim(), input: l.querySelector('input') };
+    }).filter(function (v) { return v.input; });
+  }
+  function assegna(pre, v) {
+    var t = scelto.replace(/\s+/g, ' ').trim();
+    if (pre.dataset.modo === 'etichetta') {
+      v.input.value = t.replace(/[^A-Za-zÀ-ÿ'’ ]+/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase();
+    } else if (v.input.type === 'date') {
+      var d = inData(t);
+      if (!d) { alert('In «' + t + '» non trovo una data. Seleziona solo la data, per esempio 16/01/2027.'); return; }
+      v.input.value = d;
+    } else if (v.input.getAttribute('inputmode') === 'decimal') {
+      var m = t.match(/-?\d{1,3}(?:[.\s]\d{3})*(?:,\d{1,2})?|-?\d+(?:[.,]\d{1,2})?/);
+      if (!m) { alert('In «' + t + '» non trovo un importo.'); return; }
+      v.input.value = m[0].replace(/\s/g, '');
+    } else {
+      v.input.value = t;
+    }
+    v.input.classList.remove('appena'); void v.input.offsetWidth; v.input.classList.add('appena');
+    chiudi();
+    window.getSelection().removeAllRanges();
+  }
+  function mostra(pre) {
+    var sel = window.getSelection();
+    if (!sel || sel.isCollapsed || !sel.rangeCount) return;
+    if (!pre.contains(sel.anchorNode) || !pre.contains(sel.focusNode)) return;
+    scelto = sel.toString();
+    if (!scelto.trim() || scelto.length > 200) return;
+    var r = sel.getRangeAt(0).getBoundingClientRect();
+    menu.innerHTML = '';
+    var tit = document.createElement('p');
+    tit.textContent = (pre.dataset.modo === 'etichetta' ? 'Etichetta per:' : '«' + scelto.trim().slice(0, 40) + '» è:');
+    menu.appendChild(tit);
+    voci(pre).forEach(function (v) {
+      var b = document.createElement('button');
+      b.type = 'button'; b.className = 'btn vuoto piccolo'; b.textContent = v.nome;
+      b.addEventListener('click', function () { assegna(pre, v); });
+      menu.appendChild(b);
+    });
+    var x = document.createElement('button');
+    x.type = 'button'; x.className = 'link-btn'; x.textContent = 'annulla';
+    x.addEventListener('click', chiudi);
+    menu.appendChild(x);
+    menu.hidden = false;
+    var top = window.scrollY + r.bottom + 6, left = Math.max(8, Math.min(window.scrollX + r.left, window.scrollX + document.documentElement.clientWidth - menu.offsetWidth - 8));
+    menu.style.top = top + 'px'; menu.style.left = left + 'px';
+  }
+  document.querySelectorAll('pre.testo-sel').forEach(function (pre) {
+    pre.addEventListener('mouseup', function () { setTimeout(function () { mostra(pre); }, 10); });
+    pre.addEventListener('touchend', function () { setTimeout(function () { mostra(pre); }, 350); });
+  });
+  document.addEventListener('selectionchange', function () {
+    var sel = window.getSelection();
+    if (!menu.hidden && sel && sel.isCollapsed) setTimeout(function () { if (window.getSelection().isCollapsed) chiudi(); }, 300);
+  });
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') chiudi(); });
+})();

@@ -93,6 +93,7 @@
   <button class="btn piccolo" type="submit" formaction="/esporta/pdf" formtarget="_blank" data-serve-sel title="Unisce i documenti in un solo PDF pronto da stampare">Stampa</button>
   {% if fz.posta %}<button class="btn piccolo" type="submit" formaction="/invia" data-serve-sel title="Invia i documenti scelti per e-mail">Invia per e-mail</button>{% endif %}
   {% if puo_scrivere and fz.unisci %}<button class="btn vuoto piccolo" type="submit" formaction="/unisci/scegli" data-serve-sel title="Unisce i documenti scelti (per esempio fronte e retro) in un solo PDF">Unisci</button>{% endif %}
+  {% if puo_scrivere %}<button class="btn pericolo piccolo" type="submit" formaction="/cestino/sposta" data-serve-sel data-cestino title="Sposta nel cestino i documenti scelti (si possono ripristinare dal Cestino)">Sposta nel cestino</button>{% endif %}
 </div>
 <div class="vista" role="group" aria-label="Come mostrare i documenti">
   <button type="button" class="on" data-vista="griglia" aria-pressed="true" title="Mostra le copertine">&#9638; Griglia</button>
