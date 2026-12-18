@@ -343,3 +343,33 @@ code { background: var(--patina-chiara); color: var(--inchiostro); padding: .05r
 .unisci-elenco li > img { width: 54px; height: 72px; object-fit: cover; border: 1px solid var(--linea); border-radius: 4px;
   vertical-align: middle; margin-right: .6rem; }
 .unisci-elenco li > span { display: inline-block; vertical-align: middle; }
+
+/* ---------- v3.3.2 ---------- */
+.funzioni-lista { list-style: none; padding: 0; margin: 0 0 1rem; }
+.funzioni-lista li { padding: .7rem 0; border-bottom: 1px solid var(--linea); }
+.interruttore { position: relative; display: flex; gap: .8rem; align-items: flex-start; cursor: pointer; }
+.interruttore input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.levetta { display: block; flex: none; width: 2.6rem; height: 1.5rem; border-radius: 999px; background: var(--linea); position: relative;
+  transition: background .15s; margin-top: .1rem; }
+.levetta::after { content: ""; position: absolute; top: .15rem; left: .15rem; width: 1.2rem; height: 1.2rem; border-radius: 50%;
+  background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.3); transition: left .15s; }
+.interruttore input:checked + .levetta { background: var(--patina); }
+.interruttore input:checked + .levetta::after { left: 1.25rem; }
+.interruttore input:focus-visible + .levetta { outline: 2px solid var(--patina); outline-offset: 2px; }
+.verifica { display: flex; gap: 1.25rem; flex-wrap: wrap; margin-bottom: 1.25rem; }
+.verifica-anteprima { flex: 0 0 180px; display: flex; flex-direction: column; gap: .4rem; }
+.verifica-anteprima img { width: 180px; border: 1px solid var(--linea); border-radius: 6px; background: #fff; }
+.verifica-dati { flex: 1; min-width: 18rem; }
+.griglia-campi { display: grid; grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr)); gap: 0 .9rem; }
+.link-btn { background: none; border: none; color: var(--patina); text-decoration: underline; cursor: pointer; padding: 0; font: inherit; }
+.copia-btn { margin-left: .4rem; }
+
+.funzioni-lista label.interruttore { display: flex; flex-direction: row; align-items: flex-start; gap: .8rem; }
+.con-pulsante { display: flex; gap: .4rem; align-items: center; }
+.con-pulsante input { flex: 1; }
+
+/* v3.4 */
+.casella { border-top: 1px solid var(--linea); padding: .7rem 0; }
+.casella > summary { cursor: pointer; }
+.casella > form { margin-top: .7rem; }
+.da-scaricare li { margin: .35rem 0; }

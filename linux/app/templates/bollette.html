@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+{% block title %}Bollette da verificare - Tabularium{% endblock %}
+{% block corpo %}
+<h1>Bollette da verificare</h1>
+<p class="meta">Qui si fermano le bollette di un fornitore nuovo, quelle a cui manca qualche dato, quelle con un importo fuori dal solito e i possibili doppioni. Controlla i dati e premi «Conferma»: Tabularium impara dove si trovano e le prossime bollette di quel fornitore entreranno da sole.</p>
+{% if not righe %}
+  <p class="vuoto-msg">Nessuna bolletta da verificare. Tutto in ordine.</p>
+{% endif %}
+{% for d in righe %}
+<section class="riquadro verifica" id="b{{ d.id }}">
+  <div class="verifica-anteprima">
+    <a href="/doc/{{ d.id }}/file" target="_blank" rel="noopener"><img src="/doc/{{ d.id }}/thumb" alt="Anteprima di {{ d.title }}"></a>
+    <a class="meta" href="/doc/{{ d.id }}/file" target="_blank" rel="noopener">Apri il documento</a>
+  </div>
+  <div class="verifica-dati">
+    <h2 style="margin-top:0"><a href="/doc/{{ d.id }}">{{ d.title }}</a></h2>
+    {% if d.bill_state == 'doppione' %}
+      <p class="avviso"><strong>Possibile doppione</strong> di <a href="/doc/{{ d.dup_of }}">{{ d.dup_title }}</a>{% if d.dup_issue %} del {{ d.dup_issue.strftime('%d/%m/%Y') }}{% endif %}{% if d.dup_amount is not none %}, {{ ('%.2f'|format(d.dup_amount)).replace('.', ',') }} €{% endif %}.</p>
+      <form method="post" action="/bollette/{{ d.id }}" class="azioni">
+        <button class="btn piccolo" name="azione" value="salta" type="submit" title="Tiene la bolletta che c'era già e mette questa nel cestino">Salta</button>
+        <button class="btn vuoto piccolo" name="azione" value="sostituisci" type="submit" title="Questa prende il posto della vecchia, con etichette, note e «pagata»">Sostituisci</button>
+        <button class="btn vuoto piccolo" name="azione" value="entrambe" type="submit">Tieni entrambe</button>
+      </form>
+    {% else %}
+      {% if d.bill_note %}<p class="meta">Perché è qui: {{ d.bill_note }}.</p>{% endif %}
+      <form method="post" action="/bollette/{{ d.id }}">
+        <div class="griglia-campi">
+          {% for campo, (etichetta, tipo) in campi.items() %}
+            {% set v = d[campo] %}
+            <label class="campo">{{ etichetta }}
+              {% if tipo == 'data' %}
+                <input type="date" name="{{ campo }}" value="{{ v.isoformat() if v else '' }}" list="date-{{ d.id }}">
+              {% elif tipo == 'soldi' %}
+                <input name="{{ campo }}" inputmode="decimal" value="{{ ('%.2f'|format(v)).replace('.', ',') if v is not none else '' }}" list="soldi-{{ d.id }}" placeholder="0,00">
+              {% elif campo == 'supplier' %}
+                <input name="{{ campo }}" value="{{ v or '' }}" list="fornitori">
+              {% else %}
+                <input name="{{ campo }}" value="{{ v or '' }}">
+              {% endif %}
+            </label>
+          {% endfor %}
+        </div>
+        <datalist id="date-{{ d.id }}">{% for x in d.date_testo %}<option value="{{ x }}">{% endfor %}</datalist>
+        <datalist id="soldi-{{ d.id }}">{% for x in d.soldi_testo %}<option value="{{ x }}">{% endfor %}</datalist>
+        <label class="spunta"><input type="checkbox" name="autopay" {{ 'checked' if d.autopay }}> Addebito automatico sul conto</label>
+        <p class="meta">Nei campi data e importo il browser suggerisce i valori trovati nel documento.</p>
+        <div class="azioni">
+          <button class="btn piccolo" name="azione" value="conferma" type="submit">Conferma</button>
+          <button class="btn vuoto piccolo" name="azione" value="non_bolletta" type="submit">Non è una bolletta</button>
+        </div>
+      </form>
+    {% endif %}
+  </div>
+</section>
+{% endfor %}
+<datalist id="fornitori">{% for f in fornitori %}<option value="{{ f }}">{% endfor %}</datalist>
+
+{% if ricette %}
+<h2>Fornitori che Tabularium sa già leggere</h2>
+<ul class="meta">
+{% for r in ricette %}
+  <li>{{ r.supplier }} <span>(imparato il {{ r.confirmed_at.strftime('%d/%m/%Y') }})</span>
+    <form method="post" action="/bollette/ricetta/elimina" style="display:inline" onsubmit="return confirm('Dimenticare questo fornitore? Le sue prossime bollette torneranno da verificare.');">
+      <input type="hidden" name="supplier" value="{{ r.supplier }}"><button class="link-btn" type="submit">dimentica</button>
+    </form></li>
+{% endfor %}
+</ul>
+{% endif %}
+{% endblock %}

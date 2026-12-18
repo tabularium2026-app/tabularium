@@ -1,4 +1,4 @@
-TABULARIUM 3.3.1 - LINUX
+TABULARIUM 3.4.1 - LINUX
 ========================
 L'archivio dei documenti di casa, per Ubuntu Server (consigliato dentro una macchina virtuale).
 Software libero, licenza GNU AGPL-3.0 (vedi LICENSE.txt e TERZE-PARTI.txt). Copyright (C) 2026 ByMe.
@@ -19,10 +19,10 @@ CREARE LA MACCHINA VIRTUALE (una volta sola) - i passi completi sono nel manuale
   4. Al termine entra con il tuo utente e annota l'indirizzo che compare con:  hostname -I
 
 INSTALLARE TABULARIUM
-  1. Copia Tabularium-3.3.1-Linux.zip nella VM (WinSCP, oppure  scp Tabularium-3.3.1-Linux.zip UTENTE@IP-DELLA-VM:)
+  1. Copia Tabularium-3.4.1-Linux.zip nella VM (WinSCP, oppure  scp Tabularium-3.4.1-Linux.zip UTENTE@IP-DELLA-VM:)
   2. Nella VM:
        sudo apt install -y unzip
-       unzip Tabularium-3.3.1-Linux.zip && cd tabularium
+       unzip Tabularium-3.4.1-Linux.zip && cd tabularium
   3. (Facoltativo) Se hai aggiunto un secondo disco virtuale per i dati:
        lsblk                                  # trova il disco, es. /dev/sdb
        sudo ./prepara-disco-dati.sh /dev/sdb
@@ -35,7 +35,7 @@ INSTALLARE TABULARIUM
 
 AGGIORNARE (i dati non si toccano)
   Copia il nuovo zip nella VM e, dalla cartella che lo contiene:
-       unzip -o Tabularium-3.3.1-Linux.zip
+       unzip -o Tabularium-3.4.1-Linux.zip
        cd tabularium
        docker compose up -d --build
   Il file .env, il database e i documenti in /dati restano com'erano.
@@ -69,6 +69,49 @@ HTTPS (facoltativo)
 PRIVACY
   Documenti e database restano nella VM. Gli avvisi sul telefono (se attivati) passano dal server
   pubblico ntfy.sh e contengono solo il titolo del documento e i giorni alla scadenza.
+
+NOVITA' DELLA VERSIONE 3.4.1
+  - Aggiunta l'esclusione di responsabilità in italiano (qui sotto, nel README, nella pagina
+    «Licenza e informazioni» di Tabularium e nel manuale).
+  - Pagina Licenza: precisato che gli avvisi sul telefono per le bollette contengono anche l'importo.
+
+ESCLUSIONE DI RESPONSABILITA'
+  Tabularium è distribuito gratuitamente, «così com'è», senza garanzie di alcun tipo. L'autore non è
+  responsabile di danni diretti o indiretti derivanti dall'uso o dall'impossibilità di usare il
+  programma, tra cui la perdita di documenti o di dati, scadenze o pagamenti mancati, dati letti in
+  modo errato (date, importi, codici) o avvisi non arrivati. Le informazioni lette automaticamente
+  vanno sempre verificate sul documento originale. Le copie di sicurezza, la protezione del computer e
+  della rete e la custodia delle password restano a carico di chi installa e usa il programma. Valgono
+  in ogni caso i termini della licenza GNU AGPL-3.0 (sezioni 15 e 16).
+
+NOVITA' DELLA VERSIONE 3.4
+  - Piu' caselle e-mail in «Documenti in arrivo» (per esempio la propria e quella dei genitori), ognuna
+    con nome, password per le app, cartella e mittenti. Per Gmail basta l'indirizzo: il server lo mette
+    Tabularium. La casella configurata con la 3.3 diventa la prima della lista.
+  - Bollette senza PDF: se il fornitore manda solo l'avviso («e' stata emessa la tua bolletta»),
+    Tabularium lo archivia come documento (copia del messaggio in PDF con il link all'area clienti), lo
+    mette in Scadenze › «Bollette da scaricare» e avvisa sul telefono. Scaricata la bolletta, si carica
+    nella scheda dell'avviso con «Sostituire il file con uno nuovo»: diventa la bolletta e i dati
+    vengono letti.
+  - Foto HEIC dell'iPhone convertite da sole in JPG (anteprima e lettura del testo funzionano).
+  - Aggiornamento: sostituisci i file e  docker compose up -d --build
+
+NOVITA' DELLA VERSIONE 3.3.2
+  - Pannello «Funzioni» (Gestione › Funzioni, amministratore): si accende solo quello che serve
+    (bollette e pagamenti, documenti in arrivo, classificazione, scadenze ricorrenti, calendario,
+    avvisi, posta, unisci). Le funzioni spente spariscono da menu e pagine; i dati restano.
+    Nuove installazioni: si parte con l'essenziale (pulsante «Attiva tutto»).
+    Aggiornamenti: resta tutto acceso come prima.
+  - Bollette: letti anche fornitore, numero fattura, codice cliente (pulsante «Copia»), data di
+    emissione, indirizzo della fornitura, POD e PDR.
+  - «Bollette da verificare»: la prima bolletta di ogni fornitore si controlla una volta; Tabularium
+    impara dove si trovano i dati e le successive entrano da sole. Tornano da verificare se manca
+    un dato o l'importo e' piu' del doppio della media. Niente promemoria finche' non sono verificate.
+  - Doppioni: stessa bolletta in un file diverso -> «Salta», «Sostituisci» o «Tieni entrambe».
+  - Corretti: «Termine di pagamento» non riconosciuto; bollette con una falsa scadenza del documento
+    (per esempio la scadenza dell'offerta). Dopo l'aggiornamento i testi gia' letti vengono
+    riesaminati da soli (senza rifare la lettura): le bollette gia' caricate passano da «Bollette da
+    verificare».
 
 NOVITA' DELLA VERSIONE 3.3.1
   - Documenti in arrivo: pulsanti «Svuota scartati» e «Svuota importati» (i documenti in Tabularium

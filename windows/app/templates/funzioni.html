@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}Funzioni - Tabularium{% endblock %}
+{% block corpo %}
+<h1>Funzioni</h1>
+<p class="meta">Accendi solo quello che ti serve: le funzioni spente spariscono dai menu e dalle pagine e non lavorano in background. I dati restano: se riaccendi una funzione ritrovi tutto com'era. Archivio, ricerca, famiglie, etichette, scadenze dei documenti, cestino e utenti sono sempre attivi.</p>
+<form method="post" action="/funzioni" class="riquadro" style="max-width:760px">
+  <ul class="funzioni-lista">
+  {% for k, titolo, testo in elenco %}
+    <li>
+      <label class="interruttore">
+        <input type="checkbox" name="{{ k }}" value="1" {{ 'checked' if stato[k] }}>
+        <span class="levetta" aria-hidden="true"></span>
+        <span><strong>{{ titolo }}</strong><br><span class="meta">{{ testo }}</span></span>
+      </label>
+    </li>
+  {% endfor %}
+  </ul>
+  <div class="azioni">
+    <button class="btn" type="submit" name="azione" value="salva">Salva</button>
+    <button class="btn vuoto" type="submit" name="azione" value="tutte">Attiva tutto</button>
+  </div>
+</form>
+{% endblock %}

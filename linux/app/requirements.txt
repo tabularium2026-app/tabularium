@@ -8,3 +8,4 @@ pillow>=10.4
 itsdangerous>=2.2
 segno>=1.6
 opencv-python-headless>=4.9
+pillow-heif>=0.18

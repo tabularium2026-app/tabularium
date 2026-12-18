@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block title %}Funzione spenta - Tabularium{% endblock %}
+{% block corpo %}
+<div class="vuoto-msg">
+  <h1>Questa funzione è spenta</h1>
+  <p>L'amministratore non l'ha ancora attivata.{% if e_admin %} Puoi accenderla nel pannello <a href="/funzioni">Funzioni</a>.{% endif %}</p>
+  <p><a class="btn" href="/">Torna ai documenti</a></p>
+</div>
+{% endblock %}

@@ -1,4 +1,4 @@
-Tabularium 3.3.1 Windows
+Tabularium 3.4.1 Windows
 Piattaforma: Windows 10/11
-File: Tabularium-3.3.1-Windows.zip
+File: Tabularium-3.4.1-Windows.zip
 Licenza: AGPL-3.0

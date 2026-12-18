@@ -4,7 +4,7 @@
 
 Carte d'identità, polizze, contratti, bollette, certificati: di ogni documento si tiene una sola copia, che si ritrova in pochi secondi dal computer o dal telefono, collegati al wifi di casa. Tabularium ricorda le scadenze e avvisa sul telefono prima che un documento scada.
 
-> **Versione 3.3.1** · Windows e Linux · software libero, licenza [AGPL-3.0](LICENSE.txt) · di ByMe
+> **Versione 3.4.1** · Windows e Linux · software libero, licenza [AGPL-3.0](LICENSE.txt) · di ByMe
 
 *English: Tabularium is a self-hosted home document archive (Windows and Linux) with phone scanning, OCR and expiry reminders. The interface is currently in Italian; English is planned for a future version.*
 
@@ -25,8 +25,9 @@ Carte d'identità, polizze, contratti, bollette, certificati: di ogni documento 
 - **Scadenze che si ripetono** (bollo, revisione, ISEE, 730…) con il pulsante «Fatto».
 - **Calendario sul telefono** (iPhone e Android) con tutte le scadenze, aggiornato da solo.
 - **Stato del sistema**: spazio, backup e, su Linux, disco dei dati e aggiornamenti, con avviso sul telefono se qualcosa non va.
-- **Documenti in arrivo**: una cartella (anche di rete, per lo scanner) e una casella e-mail da cui i documenti entrano da soli.
-- **Bollette da pagare**: importo e data letti dal documento, avvisi e pulsante «Pagata».
+- **Documenti in arrivo**: una cartella (anche di rete, per lo scanner) e più caselle e-mail da cui i documenti entrano da soli; se il fornitore manda solo l'avviso senza PDF, Tabularium ricorda di scaricare la bolletta.
+- **Bollette**: fornitore, codice cliente, importo e data letti dal documento; la prima bolletta di ogni fornitore si verifica una volta, poi Tabularium impara; avvisi, «Pagata» e controllo dei doppioni.
+- **Pannello «Funzioni»**: si parte semplici e si accende il resto quando serve.
 - **Unisci** fronte e retro in un solo PDF, con le foto raddrizzate.
 - **Copie di sicurezza** automatiche ogni giorno.
 
@@ -60,13 +61,13 @@ In entrambi i casi i telefoni devono essere collegati allo stesso wifi.
 
 Scarica dalla pagina **Releases** lo zip della tua piattaforma e il manuale PDF.
 
-**Windows** — estrai `Tabularium-3.3.1-Windows.zip`, fai doppio clic su `INSTALLA.BAT` e rispondi Sì. Il programma non è firmato: se compare l'avviso blu SmartScreen, premi *Ulteriori informazioni* › *Esegui comunque*. Dopo 10-15 minuti scegli la password dell'amministratore. Consigliato: `IMPOSTA-IP.BAT` per l'indirizzo fisso.
+**Windows** — estrai `Tabularium-3.4.1-Windows.zip`, fai doppio clic su `INSTALLA.BAT` e rispondi Sì. Il programma non è firmato: se compare l'avviso blu SmartScreen, premi *Ulteriori informazioni* › *Esegui comunque*. Dopo 10-15 minuti scegli la password dell'amministratore. Consigliato: `IMPOSTA-IP.BAT` per l'indirizzo fisso.
 
 **Linux** — nella VM o nel server:
 
 ```bash
 sudo apt install -y unzip
-unzip Tabularium-3.3.1-Linux.zip && cd tabularium
+unzip Tabularium-3.4.1-Linux.zip && cd tabularium
 ./installa.sh                 # installa Docker e avvia Tabularium
 sudo bash imposta-ip.sh       # consigliato: indirizzo fisso
 ```
@@ -92,7 +93,11 @@ Per installare usa gli zip e i manuali della pagina **Releases**, non i file sci
 - Tabularium è un **progetto personale**, sviluppato nel tempo libero da una persona sola: non c'è assistenza garantita, rispondo quando posso.
 - È pensato per la **rete di casa**. **Non renderlo raggiungibile da internet** (niente porte aperte o inoltrate sul router): non è progettato per questo.
 - Fai e conserva le **copie di sicurezza**: Tabularium ne crea ogni giorno, ma copiarle su un disco esterno è compito tuo.
-- Il programma è fornito **così com'è, senza alcuna garanzia** (vedi la licenza).
+- Il programma è fornito **così com'è, senza alcuna garanzia** (vedi la licenza e qui sotto).
+
+## Esclusione di responsabilità
+
+Tabularium è distribuito gratuitamente, «così com'è», senza garanzie di alcun tipo. L'autore non è responsabile di danni diretti o indiretti derivanti dall'uso o dall'impossibilità di usare il programma, tra cui la perdita di documenti o di dati, scadenze o pagamenti mancati, dati letti in modo errato (date, importi, codici) o avvisi non arrivati. Le informazioni lette automaticamente vanno sempre verificate sul documento originale. Le copie di sicurezza, la protezione del computer e della rete e la custodia delle password restano a carico di chi installa e usa il programma. Valgono in ogni caso i termini della licenza GNU AGPL-3.0 (sezioni 15 e 16).
 
 ## Sostieni il progetto
 

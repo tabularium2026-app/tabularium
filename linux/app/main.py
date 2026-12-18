@@ -49,7 +49,7 @@ TAB_PASSWORD = os.environ["TAB_PASSWORD"]
 TAB_SECRET = os.environ["TAB_SECRET"]
 TESSERACT = os.environ.get("TESSERACT_CMD") or shutil.which("tesseract")
 SENZA_FINESTRA = getattr(subprocess, "CREATE_NO_WINDOW", 0)  # su Windows evita le finestre nere dei programmi lanciati
-VERSION = "3.3.1"
+VERSION = "3.4.1"
 # Stesso codice per Windows e Linux (dalla 3.0): la piattaforma si capisce da sola o si forza con TAB_PIATTAFORMA.
 PIATTAFORMA = os.environ.get("TAB_PIATTAFORMA") or ("Windows" if os.name == "nt" else "Linux")
 
@@ -229,6 +229,39 @@ CREATE TABLE IF NOT EXISTS inbox_log (
     note TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS inbox_seen (key TEXT PRIMARY KEY, at TIMESTAMPTZ NOT NULL DEFAULT now());
+
+-- versione 3.3.2: dati della bolletta, verifica («limbo»), ricette per fornitore
+ALTER TABLE documents
+    ADD COLUMN IF NOT EXISTS supplier TEXT,
+    ADD COLUMN IF NOT EXISTS invoice_no TEXT,
+    ADD COLUMN IF NOT EXISTS customer_code TEXT,
+    ADD COLUMN IF NOT EXISTS issue_date DATE,
+    ADD COLUMN IF NOT EXISTS supply_addr TEXT,
+    ADD COLUMN IF NOT EXISTS pod TEXT,
+    ADD COLUMN IF NOT EXISTS pdr TEXT,
+    ADD COLUMN IF NOT EXISTS bill_state TEXT NOT NULL DEFAULT '',
+    ADD COLUMN IF NOT EXISTS bill_note TEXT NOT NULL DEFAULT '',
+    ADD COLUMN IF NOT EXISTS dup_of INT;
+CREATE TABLE IF NOT EXISTS mailboxes (
+    id SERIAL PRIMARY KEY,
+    name TEXT NOT NULL DEFAULT '',
+    host TEXT NOT NULL DEFAULT '',
+    port INT NOT NULL DEFAULT 993,
+    sec TEXT NOT NULL DEFAULT 'ssl',
+    username TEXT NOT NULL DEFAULT '',
+    password TEXT NOT NULL DEFAULT '',
+    folder TEXT NOT NULL DEFAULT 'INBOX',
+    senders TEXT NOT NULL DEFAULT '',
+    mark_read BOOLEAN NOT NULL DEFAULT TRUE,
+    active BOOLEAN NOT NULL DEFAULT TRUE,
+    last_check TEXT NOT NULL DEFAULT '',
+    last_result TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS supplier_recipes (
+    supplier TEXT PRIMARY KEY,
+    fields JSONB NOT NULL DEFAULT '{}',
+    confirmed_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
 """
 
 STOP = threading.Event()
@@ -315,7 +348,7 @@ def trova_scadenza(testo: str) -> date | None:
 
 
 # ---------------------------------------------------------------- v3.3: bollette e dati utili
-INFO_VER = 1  # alzare quando cambia leggi_info(): i testi già letti vengono riesaminati (senza rifare l'OCR)
+INFO_VER = 2  # alzare quando cambia leggi_info(): i testi già letti vengono riesaminati (senza rifare l'OCR)
 _BOLLETTA_RE = re.compile(
     r"bollett|fattura|totale\s+da\s+pagare|importo\s+da\s+pagare|da\s+pagare\s+entro|pagare\s+entro|"
     r"avviso\s+di\s+pagamento|pago\s?pa|bollettino|importo\s+dovuto|totale\s+dovuto", re.I)
@@ -323,7 +356,9 @@ _IMPORTO_CHIAVI = [r"totale\s+da\s+pagare", r"importo\s+da\s+pagare", r"totale\s
                    r"importo\s+(?:dovuto|totale|complessivo)", r"da\s+pagare", r"totale\s+euro", r"importo"]
 _SOLDI_RE = re.compile(r"(?:€|euro|eur)?\s*(\d{1,3}(?:\.\d{3})*,\d{2}|\d+,\d{2}|\d+\.\d{2})(?!\d)\s*(?:€|euro|eur)?", re.I)
 _PAGARE_RE = re.compile(r"pagare\s+entro|da\s+pagare\s+entro|scadenza\s+(?:del\s+)?pagamento|"
-                        r"data\s+(?:di\s+)?scadenza|scadenza\s+fattura|scadenza\s+bolletta|entro\s+il|scade\s+il", re.I)
+                        r"termine\s+(?:ultimo\s+)?(?:di\s+|per\s+il\s+)?pagamento|pagamento\s+entro|"
+                        r"data\s+(?:di\s+)?scadenza(?!\s+(?:dell['’]offerta|delle\s+condizioni|del\s+contratto))|"
+                        r"scadenza\s+fattura|scadenza\s+bolletta|entro\s+il|scade\s+il", re.I)
 _ADDEBITO_RE = re.compile(r"addebito\s+(?:diretto|automatico|in\s+conto|sul\s+(?:conto|c/c))|domiciliazion|"
                           r"sepa\s+direct\s+debit|\bsdd\b|\brid\b|verr[àa]\s+addebitat", re.I)
 _TARGA_RE = re.compile(r"(?<![A-Z0-9])([A-Z]{2})\s?(\d{3})\s?([A-Z]{2})(?![A-Z0-9])")
@@ -380,6 +415,177 @@ def leggi_info(testo: str) -> dict:
     return out
 
 
+
+# ---------------------------------------------------------------- v3.3.2: dati della bolletta e «ricette»
+FORNITORI = ["Enel Energia", "Servizio Elettrico Nazionale", "Iren", "Alperia", "A2A", "Edison", "Hera",
+             "Plenitude", "Eni", "Acea", "Sorgenia", "Engie", "Illumia", "Estra", "E.ON", "Duferco", "Octopus",
+             "Pulsee", "Wekiwi", "NeN", "Dolomiti Energia", "AGSM AIM", "Acinque", "Optima", "Iberdrola",
+             "Axpo", "Tim", "Vodafone", "WindTre", "Fastweb", "Iliad", "Sky", "Telepass", "Poste Italiane"]
+CAMPI_BOLLETTA = {  # campo: (etichetta per l'utente, tipo)
+    "supplier": ("Fornitore", "testo"), "invoice_no": ("Numero fattura", "codice"),
+    "customer_code": ("Codice cliente", "codice"), "issue_date": ("Data di emissione", "data"),
+    "supply_addr": ("Indirizzo della fornitura", "riga"), "pod": ("POD (luce)", "codice"),
+    "pdr": ("PDR (gas)", "codice"), "amount": ("Importo", "soldi"), "pay_due": ("Da pagare entro", "data")}
+_ETICHETTE_GENERICHE = {
+    "invoice_no": [r"numero\s+(?:della\s+)?fattura(?:\s+elettronica)?", r"fattura\s+(?:n\.?|nr\.?|n°|numero)",
+                   r"n\.\s*fattura", r"numero\s+documento", r"bolletta\s+(?:n\.?|nr\.?|n°|numero)", r"fattura\b"],
+    "customer_code": [r"codice\s+cliente", r"cod\.\s*cliente", r"numero\s+cliente", r"n\.\s*cliente",
+                      r"codice\s+utente", r"codice\s+contratto", r"numero\s+contratto", r"n\.\s*contratto"],
+    "issue_date": [r"data\s+(?:di\s+)?emissione", r"emess[ao]\s+il", r"data\s+fattura", r"data\s+documento",
+                   r"fattura\s+(?:n\.?|nr\.?|n°)\s*\S+\s+del"],
+    # solo come intestazione (seguita da «:» o da un a capo), non dentro le frasi delle condizioni generali
+    "supply_addr": [r"indirizzo\s+(?:di\s+|della\s+)?(?:fornitura|riconsegna|prelievo)\s*(?::|\n)",
+                    r"luogo\s+di\s+fornitura\s*(?::|\n)", r"indirizzo\s+(?:dell['’]\s*)?utenza\s*(?::|\n)",
+                    r"punto\s+di\s+(?:fornitura|prelievo)\s*(?::|\n)", r"ubicazione\s+(?:della\s+)?fornitura\s*(?::|\n)",
+                    r"fornitura\s+sita\s+in"],
+}
+_CODICE_RE = re.compile(r"(?<![A-Z0-9])(?=[A-Z0-9/\-]*\d)(?=(?:[^\d\s]*\d){3})[A-Z0-9][A-Z0-9/\-]{3,24}(?![A-Z0-9])")
+_POD_RE = re.compile(r"(?<![A-Z0-9])(IT\d{3}E\d{7,9}[A-Z0-9]?)(?![A-Z0-9])")
+_PDR_RE = re.compile(r"PDR[^\d\n]{0,25}(\d{14})(?!\d)", re.I)
+
+
+def _dopo(testo: str, etichetta: str, tipo: str, finestra: int = 120):
+    """Il primo valore del tipo giusto dopo l'etichetta (regex) nel testo."""
+    for m in re.finditer(etichetta, testo, re.I):
+        pezzo = testo[m.end():m.end() + finestra]
+        if tipo == "data":
+            d = _date_nel_testo(pezzo)
+            if d:
+                return d[0][1]
+        elif tipo == "soldi":
+            for s_ in _SOLDI_RE.finditer(pezzo):
+                v = _euro(s_.group(1))
+                if v is not None and abs(v) < 100000:
+                    return round(v, 2)
+        elif tipo == "codice":
+            for c_ in _CODICE_RE.finditer(pezzo.upper()):
+                t = c_.group(0).strip("/-")
+                if not _DATA_RE.fullmatch(t) and not re.fullmatch(r"\d{1,2}[/\-]\d{1,2}([/\-]\d{2,4})?", t):
+                    return t
+        elif tipo == "riga":
+            righe = [r.strip(" :.-\t") for r in pezzo.split("\n")]
+            righe = [r for r in righe if len(re.sub(r"\W", "", r)) >= 5]
+            if righe:
+                riga = righe[0]
+                if len(riga) < 25 and len(righe) > 1 and re.match(r"\d{5}\b", righe[1]):
+                    riga += ", " + righe[1]  # via + CAP e comune sulla riga dopo
+                return riga[:120]
+    return None
+
+
+def _fornitore(testo: str, mittente: str = "") -> str | None:
+    base = f"{mittente}\n{testo[:4000]}"
+    for f in FORNITORI:
+        if re.search(r"(?<![A-Za-z])" + re.escape(f) + r"(?![A-Za-z])", base, re.I):
+            return f
+    m = re.search(r"@(?:[\w-]+\.)*?([\w-]+)\.(?:it|eu|com|net)\b", mittente or "")
+    return m.group(1).capitalize() if m else None
+
+
+def leggi_bolletta(testo: str, mittente: str = "", ricetta: dict | None = None) -> dict:
+    """Tutti i dati della bolletta: prima la «ricetta» imparata per il fornitore, poi le regole generali."""
+    info = leggi_info(testo)
+    out = {"supplier": _fornitore(testo, mittente)}
+    if info.get("importo") is not None:
+        out["amount"] = info["importo"]
+    if info.get("entro"):
+        out["pay_due"] = info["entro"]
+    out["autopay"] = bool(info.get("addebito"))
+    for campo, etichette in _ETICHETTE_GENERICHE.items():
+        tipo = CAMPI_BOLLETTA[campo][1]
+        for e in etichette:
+            v = _dopo(testo, e, tipo)
+            if v:
+                out[campo] = v
+                break
+    m = _POD_RE.search(testo.upper().replace(" ", ""))
+    if m:
+        out["pod"] = m.group(1)
+    m = _PDR_RE.search(testo)
+    if m:
+        out["pdr"] = m.group(1)
+    for campo, etichetta in (ricetta or {}).items():
+        if campo in CAMPI_BOLLETTA and etichetta:
+            v = _dopo(testo, r"\s+".join(map(re.escape, etichetta.split())), CAMPI_BOLLETTA[campo][1])
+            if v:
+                out[campo] = v
+    return {k: v for k, v in out.items() if v not in (None, "")}
+
+
+def _forme(valore) -> list[str]:
+    if isinstance(valore, date):
+        return [valore.strftime(f) for f in ("%d/%m/%Y", "%d.%m.%Y", "%d-%m-%Y", "%d/%m/%y")]
+    if isinstance(valore, (int, float)):
+        v = f"{valore:.2f}"
+        return [v.replace(".", ","), v]
+    return [str(valore)]
+
+
+def impara_etichetta(testo: str, valore) -> str | None:
+    """Le parole che precedono il valore nel testo (sulla stessa riga o su quella prima): la «ricetta»."""
+    for forma in _forme(valore):
+        i = testo.find(forma) if forma else -1
+        if i < 0 and isinstance(valore, str):
+            i = testo.upper().find(forma.upper())
+        if i < 0:
+            continue
+        prima = testo[max(0, i - 160):i]
+        righe = [r for r in prima.split("\n")]
+        for r in reversed(righe):
+            parole = [re.sub(r"[^A-Za-zÀ-ÿ'’]+", "", w) for w in r.split() if not re.search(r"\d", w)]
+            parole = [w for w in parole if w]
+            if len(" ".join(parole)) >= 4:
+                return " ".join(parole[-5:]).lower()
+    return None
+
+
+def controlla_bolletta(c, doc_id: int) -> str:
+    """Decide se la bolletta è buona, da verificare o un possibile doppione. Ritorna lo stato."""
+    d = c.execute("""SELECT id, supplier, invoice_no, customer_code, issue_date, amount, pay_due, autopay, sha256
+                     FROM documents WHERE id=%s""", (doc_id,)).fetchone()
+    if not d:
+        return ""
+    doppio = None
+    if d["supplier"] and d["invoice_no"]:
+        doppio = c.execute("""SELECT id FROM documents WHERE id<>%s AND deleted_at IS NULL AND lower(supplier)=lower(%s)
+                              AND upper(invoice_no)=upper(%s) ORDER BY id LIMIT 1""",
+                           (doc_id, d["supplier"], d["invoice_no"])).fetchone()
+    elif d["supplier"] and d["issue_date"] and d["amount"] is not None:
+        doppio = c.execute("""SELECT id FROM documents WHERE id<>%s AND deleted_at IS NULL AND lower(supplier)=lower(%s)
+                              AND issue_date=%s AND amount=%s ORDER BY id LIMIT 1""",
+                           (doc_id, d["supplier"], d["issue_date"], d["amount"])).fetchone()
+    if doppio:
+        c.execute("UPDATE documents SET bill_state='doppione', dup_of=%s WHERE id=%s", (doppio["id"], doc_id))
+        return "doppione"
+    motivi = []
+    ric = c.execute("SELECT fields FROM supplier_recipes WHERE lower(supplier)=lower(%s)",
+                    (d["supplier"] or "",)).fetchone() if d["supplier"] else None
+    if not ric:
+        motivi.append("fornitore nuovo: controlla i dati una volta, poi Tabularium li legge da solo")
+    for campo in ("supplier", "invoice_no", "issue_date", "amount"):
+        if d[campo] in (None, ""):
+            motivi.append(f"manca: {CAMPI_BOLLETTA[campo][0].lower()}")
+    if not d["pay_due"] and not d["autopay"]:
+        motivi.append("manca: data di pagamento")
+    if d["pay_due"] and d["issue_date"] and d["pay_due"] < d["issue_date"]:
+        motivi.append("la data di pagamento viene prima dell'emissione")
+    if d["amount"] is not None and d["supplier"]:
+        media = c.execute("""SELECT avg(amount) AS m, count(*) AS n FROM documents
+                             WHERE id<>%s AND deleted_at IS NULL AND bill_state='ok' AND lower(supplier)=lower(%s)
+                             AND coalesce(customer_code,'')=coalesce(%s,'') AND amount > 0""",
+                          (doc_id, d["supplier"], d["customer_code"])).fetchone()
+        if media["n"] and media["n"] >= 2 and float(d["amount"]) > 2 * float(media["m"]):
+            motivi.append(f"importo molto più alto del solito (media {float(media['m']):.2f} €)".replace(".", ","))
+    stato = "verifica" if motivi else "ok"
+    c.execute("UPDATE documents SET bill_state=%s, dup_of=NULL, bill_note=%s WHERE id=%s",
+              (stato, "; ".join(motivi), doc_id))
+    return stato
+
+
+def funzione_attiva(c, chiave: str) -> bool:
+    return imp_leggi(c).get("fz_" + chiave, "1") == "1"
+
+
 def riesamina_info() -> None:
     """Una volta, dopo l'aggiornamento: cerca importi, date di pagamento, targhe e polizze nei testi
     già letti (senza rifare la lettura). Toglie la «scadenza» automatica se era la data di pagamento."""
@@ -391,9 +597,10 @@ def riesamina_info() -> None:
             if not righe:
                 return
             for r in righe:
-                applica_info(c, r["id"], r["ocr_text"] or "")
-                c.execute("""UPDATE documents SET expiry=NULL, expiry_auto=FALSE
-                             WHERE id=%s AND expiry_auto AND expiry IS NOT NULL AND expiry = pay_due""", (r["id"],))
+                testo = r["ocr_text"] or ""
+                scad = applica_info(c, r["id"], testo, r["expiry"])
+                if r["expiry_auto"] and r["expiry"] and scad is None:
+                    c.execute("UPDATE documents SET expiry=NULL, expiry_auto=FALSE WHERE id=%s", (r["id"],))
 
 
 def applica_info(c, doc_id: int, testo: str, scad: date | None = None) -> date | None:
@@ -408,6 +615,26 @@ def applica_info(c, doc_id: int, testo: str, scad: date | None = None) -> date |
                             autopay = autopay OR %s, pay_auto = TRUE
                      WHERE id=%s AND (pay_auto OR (amount IS NULL AND pay_due IS NULL))""",
                   (info.get("importo"), info.get("entro"), bool(info.get("addebito")), doc_id))
+        # v3.3.2: tutti i dati della bolletta, con la «ricetta» del fornitore se c'è
+        r = c.execute("SELECT extra, bill_state, pay_auto FROM documents WHERE id=%s", (doc_id,)).fetchone()
+        mitt = (r["extra"] or {}).get("mittente", "") if r else ""
+        forn = _fornitore(testo, mitt)
+        ric = c.execute("SELECT fields FROM supplier_recipes WHERE lower(supplier)=lower(%s)",
+                        (forn or "",)).fetchone() if forn else None
+        b = leggi_bolletta(testo, mitt, ric["fields"] if ric else None)
+        if r and r["pay_auto"] and r["bill_state"] in ("", "verifica", None):
+            c.execute("""UPDATE documents SET supplier=%s, invoice_no=%s, customer_code=%s, issue_date=%s,
+                                supply_addr=%s, pod=%s, pdr=%s,
+                                amount=coalesce(%s, amount), pay_due=coalesce(%s, pay_due), autopay = autopay OR %s
+                         WHERE id=%s""",
+                      (b.get("supplier"), b.get("invoice_no"), b.get("customer_code"), b.get("issue_date"),
+                       b.get("supply_addr"), b.get("pod"), b.get("pdr"), b.get("amount"), b.get("pay_due"),
+                       bool(b.get("autopay")), doc_id))
+            if funzione_attiva(c, "bollette"):
+                controlla_bolletta(c, doc_id)
+        # una bolletta non «scade»: le date che trova sono di pagamento o dell'offerta (v3.3.2)
+        if re.search(r"bollett|fattur", testo, re.I) and not re.search(r"polizz", testo, re.I):
+            return None
         if scad and scad == info.get("entro"):
             return None
     return scad
@@ -696,9 +923,12 @@ def elabora_ocr() -> None:
                 if not testo:
                     nota = ("Non sono riuscito a leggere nessun testo: l'immagine potrebbe essere "
                             "troppo piccola, sfocata o scura. Prova una foto più nitida. " + nota).strip()
+                elif re.search(r"bollett|fattur", testo, re.I) and not re.search(r"polizz", testo, re.I):
+                    nota = (f"Ho letto il testo ({len(testo)} caratteri). È una bolletta o una fattura: non ha una "
+                            f"scadenza propria; importo e data di pagamento sono nel riquadro «Pagamento». " + nota).strip()
                 elif not scad:
                     nota = (f"Ho letto il testo ({len(testo)} caratteri) ma non ho trovato una data "
-                            f"di scadenza: inseriscila a mano. " + nota).strip()
+                            f"di scadenza. Se il documento ne ha una, inseriscila a mano. " + nota).strip()
             else:
                 stato = "skip"
         except Exception as e:
@@ -863,6 +1093,8 @@ def applica_proposta(c, doc_id: int, p: dict) -> None:
 def classifica_doc(c, doc_id: int) -> str:
     """Calcola la proposta e la salva; se l'utente l'ha scelto, la applica da sola quando è sicura.
     Ritorna 'proposta', 'applicata' o ''."""
+    if not funzione_attiva(c, "classifica"):
+        return ""
     p = proponi_classificazione(c, doc_id)
     if not p:
         c.execute("UPDATE documents SET suggest=NULL WHERE id=%s", (doc_id,))
@@ -955,10 +1187,12 @@ def controlla_avvisi(imp: dict | None = None) -> int:
                     c.execute("""INSERT INTO notif_sent (doc_id, expiry, step) VALUES (%s,%s,%s)
                                  ON CONFLICT DO NOTHING""", (d["id"], d["expiry"], p))
             inviati += 1
+        fz = funzioni_leggi(c)
         # v3.3: bollette da pagare (una settimana prima, il giorno prima, il giorno stesso, e una volta se scaduta)
-        for r in c.execute("""SELECT id, title, pay_due, amount, (pay_due - CURRENT_DATE) AS giorni FROM documents
+        for r in ([] if not fz["bollette"] else c.execute("""SELECT id, title, pay_due, amount, (pay_due - CURRENT_DATE) AS giorni FROM documents
                               WHERE deleted_at IS NULL AND NOT paid AND NOT autopay AND pay_due IS NOT NULL
-                                    AND pay_due <= CURRENT_DATE + 7 AND pay_due >= CURRENT_DATE - 30""").fetchall():
+                                    AND bill_state NOT IN ('verifica','doppione','no')
+                                    AND pay_due <= CURRENT_DATE + 7 AND pay_due >= CURRENT_DATE - 30""").fetchall()):
             g = r["giorni"]
             ora = 7 if g > 1 else 1 if g == 1 else 0 if g == 0 else -1
             if c.execute("SELECT 1 FROM notif_pay WHERE doc_id=%s AND due=%s AND step<=%s",
@@ -978,9 +1212,9 @@ def controlla_avvisi(imp: dict | None = None) -> int:
                                  ON CONFLICT DO NOTHING""", (r["id"], r["pay_due"], p))
             inviati += 1
         # v3.2: scadenze ricorrenti
-        for r in c.execute("""SELECT id, title, next_date, remind_days, (next_date - CURRENT_DATE) AS giorni
+        for r in ([] if not fz["ricorrenti"] else c.execute("""SELECT id, title, next_date, remind_days, (next_date - CURRENT_DATE) AS giorni
                               FROM recurring WHERE next_date - remind_days <= CURRENT_DATE
-                                    AND next_date >= CURRENT_DATE - 30""").fetchall():
+                                    AND next_date >= CURRENT_DATE - 30""").fetchall()):
             g = r["giorni"]
             passi = _passi(r["remind_days"]) if g >= 0 else [-1]
             ora = min([p for p in passi if g <= p] or [-1]) if g >= 0 else -1
@@ -1051,6 +1285,11 @@ async def lifespan(app: FastAPI):
         crea_esempi()
     except Exception:
         pass
+    try:
+        with pool.connection() as c:
+            funzioni_iniziali(c)
+    except Exception:
+        pass
     STOP.clear()
     lavoro = threading.Thread(target=elabora_ocr, daemon=True)
     lavoro.start()
@@ -1089,6 +1328,7 @@ def check_pw(pw: str, salvata: str) -> bool:
 def ruolo_richiesto(metodo: str, path: str) -> str:
     """Il ruolo minimo che serve per aprire una pagina o fare un'azione."""
     if path.startswith(("/utenti", "/avvisi", "/posta", "/famiglie", "/manutenzione", "/stato", "/arrivo",
+                        "/funzioni", "/bollette",
                         "/calendario/rigenera", "/classifica")):
         return "admin"
     if re.search(r"/purge$|/versione/\d+/elimina$|^/cestino/svuota", path):
@@ -1123,6 +1363,15 @@ async def richiedi_login(request: Request, call_next):
         if path.startswith("/api/"):
             return JSONResponse({"errore": "permesso negato"}, status_code=403)
         return templates.TemplateResponse(request, "vietato.html", ctx(request), status_code=403)
+    # v3.3.2: le pagine delle funzioni spente non si aprono
+    with pool.connection() as c:
+        request.state.fz = funzioni_leggi(c)
+    fz = request.state.fz
+    for prefisso, chiave in FZ_PERCORSI:
+        if path.startswith(prefisso):
+            spenta = (not fz["arrivo_cartella"] and not fz["arrivo_email"]) if chiave is None else not fz[chiave]
+            if spenta:
+                return templates.TemplateResponse(request, "spenta.html", ctx(request), status_code=404)
     return await call_next(request)
 
 
@@ -1419,9 +1668,32 @@ def make_thumb(sha: str, path: Path, mime: str) -> None:
         pass
 
 
+try:  # v3.4: foto HEIC/HEIF dell'iPhone
+    from pillow_heif import register_heif_opener
+    register_heif_opener()
+    HEIF_OK = True
+except Exception:
+    HEIF_OK = False
+
+
+def heic_in_jpg(data: bytes, filename: str) -> tuple[bytes, str]:
+    """Converte le foto HEIC dell'iPhone in JPG (così si vedono ovunque e si leggono)."""
+    if not HEIF_OK or Path(filename).suffix.lower() not in (".heic", ".heif"):
+        return data, filename
+    try:
+        with Image.open(io.BytesIO(data)) as im:
+            im = ImageOps.exif_transpose(im).convert("RGB")
+            buf = io.BytesIO()
+            im.save(buf, "JPEG", quality=92)
+        return buf.getvalue(), str(Path(filename).with_suffix(".jpg"))
+    except Exception:
+        return data, filename
+
+
 def salva_file(data: bytes, filename: str, titolo: str | None = None,
                family_id: int | None = None) -> tuple[int, bool]:
     """Archivia un file. Ritorna (id, nuovo). Se esiste già (stesso hash) non lo duplica."""
+    data, filename = heic_in_jpg(data, filename)
     sha = hashlib.sha256(data).hexdigest()
     with pool.connection() as c:
         riga = c.execute("SELECT id, deleted_at FROM documents WHERE sha256=%s", (sha,)).fetchone()
@@ -1466,18 +1738,28 @@ def ctx(request: Request, **extra) -> dict:
         ric = c.execute(
             """SELECT id, title, next_date AS expiry, (next_date - CURRENT_DATE) AS giorni FROM recurring
                WHERE next_date - remind_days <= CURRENT_DATE ORDER BY next_date""").fetchall()
+        fz = getattr(request.state, "fz", None) or funzioni_leggi(c)
         pag = c.execute(
             """SELECT id, title, pay_due, amount, (pay_due - CURRENT_DATE) AS giorni FROM documents
                WHERE deleted_at IS NULL AND NOT paid AND NOT autopay AND pay_due IS NOT NULL
+                     AND bill_state NOT IN ('verifica','doppione','no')
                      AND pay_due <= CURRENT_DATE + 7 AND pay_due >= CURRENT_DATE - 60
-               ORDER BY pay_due""").fetchall()
+               ORDER BY pay_due""").fetchall() if fz["bollette"] else []
+        if not fz["ricorrenti"]:
+            ric = []
+        da_scaricare = c.execute("""SELECT id, title, extra->>'link_area' AS link FROM documents
+                                    WHERE deleted_at IS NULL AND extra ? 'da_scaricare' ORDER BY id""").fetchall() \
+            if fz["bollette"] else []
+        n_verifica = c.execute("""SELECT count(*) AS n FROM documents WHERE deleted_at IS NULL
+                                  AND bill_state IN ('verifica','doppione')""").fetchone()["n"] if fz["bollette"] else 0
         r_es = c.execute("SELECT value FROM settings WHERE key='esempi_ids'").fetchone()
     u = getattr(request.state, "utente", None)
     liv = RUOLI.get(u["role"], 0) if u else 0
     return {"famiglie": famiglie, "tags": tags, "in_scadenza": scad, "ric_scadenza": ric, "pag_scadenza": pag,
-            "scadenze_n": len(scad) + len(ric) + len(pag), "utente": u, "puo_scrivere": liv >= 2,
+            "scadenze_n": len(scad) + len(ric) + len(pag) + len(da_scaricare), "utente": u, "puo_scrivere": liv >= 2,
             "stato_allarme": liv >= 3 and stato_in_breve() == "errore",
-            "e_admin": liv >= 3, "n_cestino": n_cestino, "esempi": bool(r_es and r_es["value"]), **extra}
+            "e_admin": liv >= 3, "n_cestino": n_cestino, "esempi": bool(r_es and r_es["value"]),
+            "fz": fz, "n_verifica": n_verifica, "da_scaricare": da_scaricare, **extra}
 
 
 def tipo_icona(mime: str) -> str:
@@ -1630,8 +1912,14 @@ async def salva_doc(request: Request, doc_id: int):
     importo = _euro(str(form.get("amount", "")).replace("€", "").strip()) if str(form.get("amount", "")).strip() else None
     pagare = parse_data(str(form.get("pay_due", "")))
     with pool.connection() as c:
-        c.execute("""UPDATE documents SET amount=%s, pay_due=%s, paid=%s, autopay=%s, pay_auto=FALSE WHERE id=%s""",
-                  (importo, pagare, form.get("paid") is not None, form.get("autopay") is not None, doc_id))
+        if "amount" in form:  # il riquadro «Pagamento» c'è solo se la funzione Bollette è accesa
+            c.execute("""UPDATE documents SET amount=%s, pay_due=%s, paid=%s, autopay=%s, pay_auto=FALSE WHERE id=%s""",
+                      (importo, pagare, form.get("paid") is not None, form.get("autopay") is not None, doc_id))
+            v = _valori_bolletta(form)
+            c.execute("""UPDATE documents SET supplier=%s, invoice_no=%s, customer_code=%s, issue_date=%s,
+                                supply_addr=%s, pod=%s, pdr=%s WHERE id=%s""",
+                      (v["supplier"], v["invoice_no"], v["customer_code"], v["issue_date"], v["supply_addr"],
+                       v["pod"], v["pdr"], doc_id))
         defcampi = []
         if fam_id:
             r = c.execute("SELECT fields FROM families WHERE id=%s", (fam_id,)).fetchone()
@@ -1772,6 +2060,8 @@ def sostituisci(request: Request, doc_id: int, file: UploadFile = File(...), not
     dati = file.file.read()
     if not dati or not file.filename:
         return RedirectResponse(f"/doc/{doc_id}?msg=Scegli prima il file nuovo", status_code=303)
+    dati, nome_file = heic_in_jpg(dati, file.filename)
+    file.filename = nome_file
     sha = hashlib.sha256(dati).hexdigest()
     utente = request.state.utente["username"]
     with pool.connection() as c:
@@ -1795,6 +2085,10 @@ def sostituisci(request: Request, doc_id: int, file: UploadFile = File(...), not
                             created_at=now(), ocr_state='todo', ocr_text='',
                             expiry_auto = (expiry IS NOT NULL), doc_date_auto = (doc_date IS NOT NULL)
                      WHERE id=%s""", (Path(file.filename).name, sha, mime, len(dati), rel, doc_id))
+        if (doc["extra"] or {}).get("da_scaricare"):  # v3.4: l'avviso diventa la bolletta vera
+            c.execute("""UPDATE documents SET extra = extra - 'da_scaricare', bill_state='', pay_auto=TRUE,
+                                title = regexp_replace(title, '^Avviso bolletta', 'Bolletta')
+                         WHERE id=%s""", (doc_id,))
     make_thumb(sha, dest, mime)
     return RedirectResponse(f"/doc/{doc_id}?msg=File sostituito: il precedente è conservato tra le versioni", status_code=303)
 
@@ -2341,6 +2635,7 @@ def scadenze(request: Request, msg: str = "", modifica: int = 0):
         bollette = c.execute(
             """SELECT id, title, pay_due, amount, autopay, pay_auto, (pay_due - CURRENT_DATE) AS giorni FROM documents
                WHERE deleted_at IS NULL AND NOT paid AND pay_due IS NOT NULL
+                     AND bill_state NOT IN ('verifica','doppione','no')
                      AND pay_due >= CURRENT_DATE - 365 ORDER BY autopay, pay_due""").fetchall()
         token = token_calendario(c)
     for r in righe:
@@ -2424,7 +2719,7 @@ def ricorrenza_elimina(rid: int):
 
 # ---------------------------------------------------------------- v3.3: documenti in arrivo (cartella e casella e-mail)
 ARRIVO = Path(os.environ.get("TAB_ARRIVO_PATH") or (ARCHIVIO.parent / "in-arrivo"))
-ESTENSIONI_OK = {".pdf", ".jpg", ".jpeg", ".png", ".heic", ".webp", ".tif", ".tiff"}
+ESTENSIONI_OK = {".pdf", ".jpg", ".jpeg", ".png", ".heic", ".heif", ".webp", ".tif", ".tiff"}
 _VISTI: dict = {}  # file della cartella: nome -> (dimensione, ora) per aspettare che la copia sia finita
 ARRIVO_BASE = {"arrivo_on": "1", "arrivo_dopo": "sposta", "imap_on": "0", "imap_host": "", "imap_port": "993",
                "imap_sec": "ssl", "imap_user": "", "imap_pass": "", "imap_cartella": "INBOX", "imap_da": "",
@@ -2603,7 +2898,7 @@ def controlla_casella(cfg: dict, prova: bool = False) -> str:
         return "Casella non configurata."
     permessi = [x.strip().lower() for x in re.split(r"[,;\s]+", cfg.get("imap_da", "")) if x.strip()]
     m = _imap(cfg)
-    importati = messaggi = 0
+    importati = messaggi = avvisati = 0
     try:
         tipo, _ = m.select(cfg.get("imap_cartella") or "INBOX")
         if tipo != "OK":
@@ -2645,6 +2940,8 @@ def controlla_casella(cfg: dict, prova: bool = False) -> str:
                 try:
                     i, nuovo = salva_file(dati_f, nome, titolo=titolo[:200] if titolo else None)
                     with pool.connection() as c:
+                        c.execute("UPDATE documents SET extra = extra || %s::jsonb WHERE id=%s",
+                                  (json.dumps({"mittente": mittente}), i))
                         _registra(c, "e-mail", f"{nome} (da {mittente})", i, True,
                                   "" if nuovo else "Era già in archivio: non duplicato.")
                     presi += 1
@@ -2652,6 +2949,8 @@ def controlla_casella(cfg: dict, prova: bool = False) -> str:
                 except Exception as e:
                     with pool.connection() as c:
                         _registra(c, "e-mail", nome, None, False, f"{type(e).__name__}: {e}")
+            if not presi and cfg.get("avvisi_senza_pdf"):
+                avvisati += crea_avviso_bolletta(msg, mittente, oggetto, cfg.get("nome", ""))
             if presi and cfg.get("imap_letti") == "1":
                 m.store(n, "+FLAGS", "\\Seen")
     finally:
@@ -2659,7 +2958,10 @@ def controlla_casella(cfg: dict, prova: bool = False) -> str:
             m.logout()
         except Exception:
             pass
-    return f"Messaggi nuovi esaminati: {messaggi}, documenti importati: {importati}."
+    esito = f"Messaggi nuovi esaminati: {messaggi}, documenti importati: {importati}"
+    if avvisati:
+        esito += f", avvisi di bollette senza PDF: {avvisati}"
+    return esito + "."
 
 
 def giro_arrivo() -> None:
@@ -2670,10 +2972,20 @@ def giro_arrivo() -> None:
         sistema_permessi_arrivo()
     except Exception:
         pass
+    try:
+        with pool.connection() as c:
+            caselle_migra(c)
+    except Exception:
+        pass
     while not STOP.is_set():
         try:
             with pool.connection() as c:
                 cfg = arrivo_leggi(c)
+                fz = funzioni_leggi(c)
+            if not fz["arrivo_cartella"]:
+                cfg["arrivo_on"] = "0"
+            if not fz["arrivo_email"]:
+                cfg["imap_on"] = "0"
             controlla_cartella(cfg)
             oggi = f"{date.today()}"
             if cfg.get("arrivo_pulizia", "0").isdigit() and int(cfg.get("arrivo_pulizia", "0")) > 0 \
@@ -2681,14 +2993,9 @@ def giro_arrivo() -> None:
                 pulizia_importati(int(cfg["arrivo_pulizia"]))
                 with pool.connection() as c:
                     imp_scrivi(c, arrivo_pulito=oggi)
-            if cfg.get("imap_on") == "1" and time.time() - ultimo_imap > 300:
+            if fz["arrivo_email"] and time.time() - ultimo_imap > 300:
                 ultimo_imap = time.time()
-                try:
-                    esito = controlla_casella(cfg)
-                except Exception as e:
-                    esito = f"ERRORE: {type(e).__name__}: {str(e)[:200]}"
-                with pool.connection() as c:
-                    imp_scrivi(c, imap_ultimo=datetime.now().strftime("%d/%m/%Y %H:%M"), imap_esito=esito)
+                controlla_caselle()
         except Exception:
             pass
         STOP.wait(20)
@@ -2706,9 +3013,12 @@ def arrivo(request: Request, msg: str = ""):
     except Exception:
         pass
     sc, imp_ = _dim_cartella(ARRIVO / "scartati"), _dim_cartella(ARRIVO / "importati")
+    with pool.connection() as c:
+        caselle_migra(c)
+        caselle = c.execute("SELECT * FROM mailboxes ORDER BY id").fetchall()
     return templates.TemplateResponse(request, "arrivo.html", ctx(
         request, cfg=cfg, log=log, msg=msg, sel="ar", cartella=str(ARRIVO), in_attesa=in_attesa,
-        scartati=sc, importati=imp_,
+        scartati=sc, importati=imp_, caselle=caselle,
         ha_password=bool(cfg.get("imap_pass"))))
 
 
@@ -2874,6 +3184,412 @@ async def unisci(request: Request):
     return RedirectResponse(f"/doc/{nuovo_id}?" + urlencode({"msg": msg}), status_code=303)
 
 
+# ---------------------------------------------------------------- v3.3.2: pannello «Funzioni»
+FUNZIONI = [
+    ("bollette", "Bollette e pagamenti",
+     "Legge da bollette e fatture fornitore, codice cliente, importo e data di pagamento; pagina «Bollette da verificare», "
+     "pulsante «Pagata» e promemoria di pagamento."),
+    ("arrivo_cartella", "Documenti in arrivo: cartella",
+     "I file messi nella cartella «in-arrivo» (anche dallo scanner o dagli altri PC) entrano da soli in Tabularium."),
+    ("arrivo_email", "Documenti in arrivo: casella e-mail",
+     "Tabularium legge una casella e-mail e importa gli allegati PDF e le immagini."),
+    ("classifica", "Classificazione automatica",
+     "Per i documenti nuovi propone famiglia, persone ed etichette imparando da quelli già sistemati."),
+    ("ricorrenti", "Scadenze che si ripetono", "Bollo, revisione, ISEE, 730, caldaia… con il pulsante «Fatto»."),
+    ("calendario", "Calendario sul telefono", "Un link per vedere tutte le scadenze nel calendario di iPhone o Android."),
+    ("avvisi", "Avvisi sul telefono e riepilogo mensile",
+     "Notifiche sul telefono per scadenze e pagamenti, riepilogo mensile per e-mail."),
+    ("posta", "Posta in uscita", "Invio dei documenti per e-mail direttamente da Tabularium."),
+    ("unisci", "Unisci documenti", "Unisce più documenti (per esempio fronte e retro) in un solo PDF."),
+]
+FZ_PERCORSI = [("/bollette", "bollette"), ("/arrivo", None), ("/classifica", "classifica"), ("/ricorrenze", "ricorrenti"),
+               ("/calendario", "calendario"), ("/avvisi", "avvisi"), ("/posta", "posta"), ("/invia", "posta"),
+               ("/unisci", "unisci")]
+
+
+def funzioni_leggi(c) -> dict:
+    imp = imp_leggi(c)
+    return {k: imp.get("fz_" + k, "1") == "1" for k, _, _ in FUNZIONI}
+
+
+def funzioni_iniziali(c) -> None:
+    """Una volta: nelle installazioni nuove si parte con l'essenziale, negli aggiornamenti resta tutto acceso."""
+    imp = imp_leggi(c)
+    if imp.get("funzioni_init"):
+        return
+    gia_usato = c.execute("""SELECT (SELECT count(*) FROM documents) + (SELECT count(*) FROM users) - 1 AS n""").fetchone()["n"]
+    esempi = len([x for x in (imp.get("esempi_ids") or "").split(",") if x.isdigit()])
+    nuova = gia_usato - esempi <= 0
+    for k, _, _ in FUNZIONI:
+        imp_scrivi(c, **{"fz_" + k: "0" if nuova and k not in ("avvisi",) else "1"})
+    imp_scrivi(c, funzioni_init="1")
+
+
+@app.get("/funzioni")
+def funzioni(request: Request, msg: str = ""):
+    with pool.connection() as c:
+        stato = funzioni_leggi(c)
+    return templates.TemplateResponse(request, "funzioni.html", ctx(
+        request, elenco=FUNZIONI, stato=stato, msg=msg, sel="fz"))
+
+
+@app.post("/funzioni")
+async def funzioni_salva(request: Request):
+    form = await request.form()
+    tutte = form.get("azione") == "tutte"
+    with pool.connection() as c:
+        for k, _, _ in FUNZIONI:
+            imp_scrivi(c, **{"fz_" + k: "1" if tutte or form.get(k) else "0"})
+        acc = funzioni_leggi(c)
+        imp_scrivi(c, arrivo_on="1" if acc["arrivo_cartella"] else "0")
+        if not acc["arrivo_email"]:
+            imp_scrivi(c, imap_on="0")
+        if not acc["avvisi"]:
+            imp_scrivi(c, ntfy_on="0", riepilogo_on="0")
+    return RedirectResponse("/funzioni?" + urlencode({"msg": "Funzioni aggiornate."}), status_code=303)
+
+
+# ---------------------------------------------------------------- v3.3.2: bollette da verificare
+@app.get("/bollette")
+def bollette(request: Request, msg: str = ""):
+    with pool.connection() as c:
+        righe = c.execute(
+            """SELECT d.*, o.title AS dup_title, o.issue_date AS dup_issue, o.amount AS dup_amount
+               FROM documents d LEFT JOIN documents o ON o.id=d.dup_of
+               WHERE d.deleted_at IS NULL AND d.bill_state IN ('verifica','doppione')
+               ORDER BY d.bill_state DESC, d.id""").fetchall()
+        ricette = c.execute("SELECT supplier, confirmed_at FROM supplier_recipes ORDER BY lower(supplier)").fetchall()
+    for r in righe:
+        testo = r["ocr_text"] or ""
+        r["date_testo"] = sorted({d.isoformat() for _, d in _date_nel_testo(testo)})[:40]
+        r["soldi_testo"] = sorted({m.group(1) for m in _SOLDI_RE.finditer(testo)}, key=len)[:40]
+    return templates.TemplateResponse(request, "bollette.html", ctx(
+        request, righe=righe, ricette=ricette, campi=CAMPI_BOLLETTA, msg=msg, sel="b", fornitori=FORNITORI))
+
+
+def _valori_bolletta(form) -> dict:
+    v = {}
+    for campo, (_, tipo) in CAMPI_BOLLETTA.items():
+        grezzo = str(form.get(campo, "")).strip()
+        if not grezzo:
+            v[campo] = None
+        elif tipo == "data":
+            v[campo] = parse_data(grezzo)
+        elif tipo == "soldi":
+            v[campo] = _euro(grezzo.replace("€", "").strip())
+        elif tipo == "codice":
+            v[campo] = grezzo.upper()[:40]
+        else:
+            v[campo] = grezzo[:200]
+    return v
+
+
+@app.post("/bollette/{doc_id}")
+async def bolletta_decidi(request: Request, doc_id: int):
+    form = await request.form()
+    azione = str(form.get("azione", ""))
+    with pool.connection() as c:
+        d = c.execute("SELECT * FROM documents WHERE id=%s", (doc_id,)).fetchone()
+        if not d:
+            return RedirectResponse("/bollette", status_code=303)
+        if azione == "conferma":
+            v = _valori_bolletta(form)
+            c.execute("""UPDATE documents SET supplier=%s, invoice_no=%s, customer_code=%s, issue_date=%s,
+                                supply_addr=%s, pod=%s, pdr=%s, amount=%s, pay_due=%s, autopay=%s,
+                                pay_auto=FALSE, bill_state='ok', bill_note='', dup_of=NULL WHERE id=%s""",
+                      (v["supplier"], v["invoice_no"], v["customer_code"], v["issue_date"], v["supply_addr"],
+                       v["pod"], v["pdr"], v["amount"], v["pay_due"], form.get("autopay") is not None, doc_id))
+            imparati = 0
+            if v["supplier"]:
+                testo = d["ocr_text"] or ""
+                vecchia = c.execute("SELECT fields FROM supplier_recipes WHERE lower(supplier)=lower(%s)",
+                                    (v["supplier"],)).fetchone()
+                ricetta = dict(vecchia["fields"]) if vecchia else {}
+                for campo, valore in v.items():
+                    if campo == "supplier" or valore in (None, ""):
+                        continue
+                    etichetta = impara_etichetta(testo, valore)
+                    if etichetta:
+                        prova = _dopo(testo, r"\s+".join(map(re.escape, etichetta.split())), CAMPI_BOLLETTA[campo][1])
+                        if prova == valore or (isinstance(valore, float) and prova is not None
+                                               and abs(float(prova) - valore) < 0.005):
+                            ricetta[campo] = etichetta
+                            imparati += 1
+                c.execute("""INSERT INTO supplier_recipes (supplier, fields) VALUES (%s,%s)
+                             ON CONFLICT (supplier) DO UPDATE SET fields=EXCLUDED.fields, confirmed_at=now()""",
+                          (v["supplier"], json.dumps(ricetta)))
+            msg = "Bolletta confermata." + (f" Tabularium ha imparato dove trovare {imparati} dati di «{v['supplier']}»."
+                                            if imparati else "")
+        elif azione == "non_bolletta":
+            c.execute("""UPDATE documents SET bill_state='no', bill_note='', pay_due=NULL, amount=NULL,
+                                pay_auto=FALSE WHERE id=%s""", (doc_id,))
+            msg = "Va bene: non è una bolletta."
+        elif azione == "salta" and d["dup_of"]:
+            c.execute("UPDATE documents SET deleted_at=now(), deleted_by=%s, bill_state='no' WHERE id=%s",
+                      (request.state.utente["username"], doc_id))
+            msg = "Doppione messo nel cestino: resta la bolletta che c'era già."
+        elif azione == "sostituisci" and d["dup_of"]:
+            o = c.execute("SELECT * FROM documents WHERE id=%s", (d["dup_of"],)).fetchone()
+            c.execute("""UPDATE documents SET title=%s, family_id=%s, notes=%s, paid=%s, autopay=%s,
+                                bill_state='ok', bill_note='', dup_of=NULL WHERE id=%s""",
+                      (o["title"], o["family_id"], o["notes"], o["paid"], o["autopay"] or d["autopay"], doc_id))
+            c.execute("""INSERT INTO doc_tags (doc_id, tag_id) SELECT %s, tag_id FROM doc_tags WHERE doc_id=%s
+                         ON CONFLICT DO NOTHING""", (doc_id, o["id"]))
+            for r in c.execute("SELECT a, b, note FROM links WHERE a=%s OR b=%s", (o["id"], o["id"])).fetchall():
+                altro = r["b"] if r["a"] == o["id"] else r["a"]
+                if altro != doc_id:
+                    c.execute("INSERT INTO links (a, b, note) VALUES (%s,%s,%s) ON CONFLICT DO NOTHING",
+                              (min(altro, doc_id), max(altro, doc_id), r["note"]))
+            c.execute("UPDATE documents SET deleted_at=now(), deleted_by=%s, bill_state='no' WHERE id=%s",
+                      (request.state.utente["username"], o["id"]))
+            msg = "Sostituita: il file nuovo ha preso il posto del vecchio (che è nel cestino)."
+        elif azione == "entrambe":
+            c.execute("UPDATE documents SET dup_of=NULL WHERE id=%s", (doc_id,))
+            controlla_bolletta(c, doc_id)
+            c.execute("UPDATE documents SET bill_state = CASE WHEN bill_state='doppione' THEN 'verifica' ELSE bill_state END "
+                      "WHERE id=%s", (doc_id,))
+            msg = "Tenute tutte e due."
+        else:
+            msg = ""
+    return RedirectResponse("/bollette?" + urlencode({"msg": msg}), status_code=303)
+
+
+@app.post("/bollette/ricetta/elimina")
+async def ricetta_elimina(request: Request):
+    form = await request.form()
+    with pool.connection() as c:
+        c.execute("DELETE FROM supplier_recipes WHERE supplier=%s", (str(form.get("supplier", "")),))
+    return RedirectResponse("/bollette?msg=Fornitore+dimenticato:+le+sue+prossime+bollette+torneranno+da+verificare",
+                            status_code=303)
+
+
+# ---------------------------------------------------------------- v3.4: più caselle e-mail, avvisi senza PDF
+_AVVISO_RE = re.compile(r"bollett|fattur|emission|emess[ao]\s+(?:la|una)|nuova\s+fattura|documento\s+di\s+addebito", re.I)
+_LINK_AREA_RE = re.compile(r"area\s*clienti|clienti\.|myaccount|login|accedi|areariservata|area-riservata|"
+                           r"bollett|fattur|irenyou|myenel|mya2a|customer", re.I)
+
+
+def _html_testo(html: str) -> tuple[str, list[tuple[str, str]]]:
+    """Testo leggibile e link (testo, indirizzo) di un messaggio HTML."""
+    from html.parser import HTMLParser
+
+    class P(HTMLParser):
+        def __init__(self):
+            super().__init__()
+            self.parti, self.link, self._href, self._txt, self._salta = [], [], None, [], 0
+
+        def handle_starttag(self, tag, attrs):
+            if tag in ("style", "script", "head"):
+                self._salta += 1
+            if tag in ("br", "p", "div", "tr", "li", "h1", "h2", "h3"):
+                self.parti.append("\n")
+            if tag == "a":
+                self._href, self._txt = dict(attrs).get("href"), []
+
+        def handle_endtag(self, tag):
+            if tag in ("style", "script", "head") and self._salta:
+                self._salta -= 1
+            if tag == "a" and self._href:
+                self.link.append((" ".join("".join(self._txt).split()), self._href))
+                self._href = None
+
+        def handle_data(self, d):
+            if not self._salta:
+                self.parti.append(d)
+                if self._href is not None:
+                    self._txt.append(d)
+    p_ = P()
+    try:
+        p_.feed(html)
+    except Exception:
+        pass
+    testo = re.sub(r"[ \t\r\f\v]+", " ", "".join(p_.parti))
+    testo = re.sub(r"\n\s*\n+", "\n\n", testo).strip()
+    return testo, p_.link
+
+
+def _corpo_messaggio(msg) -> tuple[str, list[tuple[str, str]]]:
+    testo, link = "", []
+    for pt in msg.walk():
+        if pt.get_filename():
+            continue
+        tipo = pt.get_content_type()
+        if tipo not in ("text/plain", "text/html"):
+            continue
+        try:
+            dati = pt.get_payload(decode=True) or b""
+            t = dati.decode(pt.get_content_charset() or "utf-8", errors="replace")
+        except Exception:
+            continue
+        if tipo == "text/html":
+            t2, l2 = _html_testo(t)
+            if len(t2) > len(testo):
+                testo, link = t2, l2
+        elif not testo:
+            testo = t.strip()
+            link = [("", u) for u in re.findall(r"https?://\S+", t)]
+    return testo, link
+
+
+def _pdf_da_messaggio(mittente: str, oggetto: str, quando: str, testo: str, link: str) -> bytes:
+    """Una copia del messaggio in PDF, da archiviare come documento."""
+    font = next((f for f in ("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", r"C:\Windows\Fonts\arial.ttf")
+                 if Path(f).exists()), None)
+    righe = [f"Da: {mittente}", f"Oggetto: {oggetto}", f"Data: {quando}", ""]
+    if link:
+        righe += [f"Area clienti: {link}", ""]
+    righe += testo.split("\n")
+    doc = fitz.open()
+    import textwrap
+    a_capo = []
+    for r in righe:
+        a_capo += textwrap.wrap(r, 95) or [""]
+    for i in range(0, max(len(a_capo), 1), 58):
+        pagina = doc.new_page(width=595, height=842)
+        corpo = "\n".join(a_capo[i:i + 58])
+        if font:
+            pagina.insert_textbox(fitz.Rect(48, 48, 547, 800), corpo, fontsize=10, fontname="F0", fontfile=font)
+        else:
+            pagina.insert_textbox(fitz.Rect(48, 48, 547, 800),
+                                  corpo.encode("latin-1", "replace").decode("latin-1"), fontsize=10)
+    dati = doc.tobytes(garbage=3, deflate=True)
+    doc.close()
+    return dati
+
+
+def crea_avviso_bolletta(msg, mittente: str, oggetto: str, casella: str = "") -> int:
+    """Messaggio senza allegati che annuncia una bolletta: lo archivia come documento «da scaricare»."""
+    testo, link = _corpo_messaggio(msg)
+    if not (_AVVISO_RE.search(oggetto or "") or _AVVISO_RE.search(testo[:3000])):
+        return 0
+    area = next((u for t, u in link if u.startswith("http") and (_LINK_AREA_RE.search(t) or _LINK_AREA_RE.search(u))),
+                "")
+    from email.utils import parsedate_to_datetime
+    try:
+        quando = parsedate_to_datetime(msg.get("Date")).astimezone().strftime("%d/%m/%Y %H:%M")
+    except Exception:
+        quando = datetime.now().strftime("%d/%m/%Y %H:%M")
+    forn = _fornitore(testo, mittente)
+    titolo = f"Avviso bolletta {forn or ''} - {oggetto}".replace("  ", " ")[:200]
+    dati = _pdf_da_messaggio(mittente, oggetto, quando, testo, area)
+    nome = nome_sicuro(f"avviso {forn or 'bolletta'} {quando[:10].replace('/', '-')}") + ".pdf"
+    i, nuovo = salva_file(dati, nome, titolo=titolo)
+    if not nuovo:
+        return 0
+    with pool.connection() as c:
+        c.execute("""UPDATE documents SET bill_state='no', supplier=%s,
+                            extra = extra || %s::jsonb WHERE id=%s""",
+                  (forn, json.dumps({"da_scaricare": "1", "link_area": area, "mittente": mittente,
+                                     "casella": casella, "avviso_del": quando}), i))
+        _registra(c, "e-mail", f"{oggetto} (da {mittente})", i, True,
+                  "Bolletta senza PDF allegato: archiviato l'avviso, da scaricare dall'area clienti.")
+        imp = imp_leggi(c)
+    if imp.get("ntfy_on") == "1":
+        try:
+            ntfy_invia(imp, f"Bolletta {forn or ''} da scaricare".replace("  ", " "),
+                       "È arrivato l'avviso senza PDF: scaricala dall'area clienti e caricala in Tabularium.",
+                       f"{imp['ntfy_url'].rstrip('/')}/doc/{i}")
+        except Exception:
+            pass
+    return 1
+
+
+def caselle_migra(c) -> None:
+    """Una volta: la casella unica della 3.3 diventa la prima della lista (3.4)."""
+    imp = imp_leggi(c)
+    if imp.get("caselle_migrate"):
+        return
+    if imp.get("imap_host") and imp.get("imap_user"):
+        c.execute("""INSERT INTO mailboxes (name, host, port, sec, username, password, folder, senders, mark_read, active,
+                                            last_check, last_result)
+                     VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+                  (imp.get("imap_user"), imp["imap_host"], int(imp.get("imap_port") or 993), imp.get("imap_sec") or "ssl",
+                   imp["imap_user"], imp.get("imap_pass", ""), imp.get("imap_cartella") or "INBOX",
+                   imp.get("imap_da", ""), imp.get("imap_letti", "1") == "1", imp.get("imap_on") == "1",
+                   imp.get("imap_ultimo", ""), imp.get("imap_esito", "")))
+    imp_scrivi(c, caselle_migrate="1")
+
+
+def cfg_casella(r, avvisi: bool) -> dict:
+    return {"imap_host": r["host"], "imap_port": str(r["port"]), "imap_sec": r["sec"], "imap_user": r["username"],
+            "imap_pass": r["password"], "imap_cartella": r["folder"], "imap_da": r["senders"],
+            "imap_letti": "1" if r["mark_read"] else "0", "nome": r["name"] or r["username"],
+            "avvisi_senza_pdf": avvisi}
+
+
+def controlla_caselle(forza_id: int | None = None) -> None:
+    with pool.connection() as c:
+        fz = funzioni_leggi(c)
+        righe = c.execute("SELECT * FROM mailboxes WHERE active OR id=%s ORDER BY id", (forza_id or 0,)).fetchall()
+    for r in righe:
+        try:
+            esito = controlla_casella(cfg_casella(r, fz["bollette"]))
+        except Exception as e:
+            esito = f"ERRORE: {type(e).__name__}: {str(e)[:200]}"
+        with pool.connection() as c:
+            c.execute("UPDATE mailboxes SET last_check=%s, last_result=%s WHERE id=%s",
+                      (datetime.now().strftime("%d/%m/%Y %H:%M"), esito, r["id"]))
+
+
+@app.post("/arrivo/casella")
+async def casella_salva(request: Request):
+    form = await request.form()
+    azione = str(form.get("azione", "salva"))
+    cid = str(form.get("id", ""))
+    with pool.connection() as c:
+        vecchia = c.execute("SELECT * FROM mailboxes WHERE id=%s", (int(cid),)).fetchone() if cid.isdigit() else None
+        if azione == "elimina" and vecchia:
+            c.execute("DELETE FROM mailboxes WHERE id=%s", (vecchia["id"],))
+            return RedirectResponse("/arrivo?" + urlencode({"msg": "Casella tolta da Tabularium."}) + "#caselle",
+                                    status_code=303)
+        utente = str(form.get("username", "")).strip()
+        host = str(form.get("host", "")).strip()
+        if not host and utente.lower().endswith(("@gmail.com", "@googlemail.com")):
+            host = "imap.gmail.com"
+        porta = str(form.get("port", "993")).strip()
+        sec = str(form.get("sec", "ssl"))
+        pw = str(form.get("password", ""))
+        valori = (str(form.get("name", "")).strip()[:80] or utente, host, int(porta) if porta.isdigit() else 993,
+                  sec if sec in ("ssl", "starttls", "none") else "ssl", utente,
+                  cifra(pw) if pw else (vecchia["password"] if vecchia else ""),
+                  str(form.get("folder", "INBOX")).strip() or "INBOX", str(form.get("senders", "")).strip()[:500],
+                  form.get("mark_read") is not None, form.get("active") is not None)
+        if not utente or not host:
+            return RedirectResponse("/arrivo?" + urlencode({"msg": "Scrivi almeno l'indirizzo e-mail (e il server, se non è Gmail)."})
+                                    + "#caselle", status_code=303)
+        if vecchia:
+            c.execute("""UPDATE mailboxes SET name=%s, host=%s, port=%s, sec=%s, username=%s, password=%s, folder=%s,
+                                senders=%s, mark_read=%s, active=%s WHERE id=%s""", valori + (vecchia["id"],))
+            cid = vecchia["id"]
+        else:
+            cid = c.execute("""INSERT INTO mailboxes (name, host, port, sec, username, password, folder, senders,
+                                                      mark_read, active) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+                               RETURNING id""", valori).fetchone()["id"]
+        r = c.execute("SELECT * FROM mailboxes WHERE id=%s", (cid,)).fetchone()
+        fz = funzioni_leggi(c)
+    msg = f"Casella «{r['name']}» salvata."
+    if azione in ("prova", "ora"):
+        try:
+            msg = controlla_casella(cfg_casella(r, fz["bollette"]), prova=(azione == "prova"))
+        except Exception as e:
+            msg = f"Collegamento non riuscito: {type(e).__name__}: {str(e)[:150]}"
+        if azione == "ora":
+            with pool.connection() as c:
+                c.execute("UPDATE mailboxes SET last_check=%s, last_result=%s WHERE id=%s",
+                          (datetime.now().strftime("%d/%m/%Y %H:%M"), msg, cid))
+    return RedirectResponse("/arrivo?" + urlencode({"msg": f"{r['name']}: {msg}"}) + f"#casella-{cid}", status_code=303)
+
+
+@app.post("/doc/{doc_id}/avviso")
+async def avviso_fatto(request: Request, doc_id: int):
+    """Avviso di bolletta senza PDF: segnato come sistemato (o ignorato)."""
+    with pool.connection() as c:
+        c.execute("""UPDATE documents SET extra = extra - 'da_scaricare' WHERE id=%s""", (doc_id,))
+    form = await request.form()
+    torna = str(form.get("torna", "")) or f"/doc/{doc_id}"
+    return RedirectResponse((torna if torna.startswith("/") else "/") , status_code=303)
+
+
 # ---------------------------------------------------------------- v3.2: calendario per il telefono
 def _ics_testo(t: str) -> str:
     return t.replace("\\", "\\\\").replace(";", "\\;").replace(",", "\\,").replace("\n", "\\n")
@@ -2897,13 +3613,14 @@ def _ics_righe(righe: list[str]) -> str:
 @app.get("/calendario/{token}.ics")
 def calendario(token: str, request: Request, download: int = 0):
     with pool.connection() as c:
-        if not secrets.compare_digest(token, token_calendario(c)):
+        if not funzione_attiva(c, "calendario") or not secrets.compare_digest(token, token_calendario(c)):
             return Response("Link del calendario non valido o cambiato.", status_code=404, media_type="text/plain")
         docs = c.execute("""SELECT id, title, expiry, remind_days FROM documents
                             WHERE deleted_at IS NULL AND expiry IS NOT NULL AND NOT expiry_off""").fetchall()
         ric = c.execute("SELECT * FROM recurring").fetchall()
         pag = c.execute("""SELECT id, title, pay_due, amount FROM documents WHERE deleted_at IS NULL
-                           AND NOT paid AND NOT autopay AND pay_due IS NOT NULL""").fetchall()
+                           AND NOT paid AND NOT autopay AND pay_due IS NOT NULL
+                           AND bill_state NOT IN ('verifica','doppione','no')""").fetchall() if funzione_attiva(c, "bollette") else []
     base = indirizzo_pubblico(request)
     adesso = datetime.utcnow().strftime("%Y%m%dT%H%M%SZ")
     r = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Tabularium//Scadenze//IT", "CALSCALE:GREGORIAN",
@@ -3280,7 +3997,8 @@ def testo_riepilogo(c) -> tuple[str, int]:
         parti += ["Nessun documento scaduto o in scadenza nei prossimi due mesi.", ""]
     pag = c.execute("""SELECT id, title, pay_due, amount FROM documents
                        WHERE deleted_at IS NULL AND NOT paid AND NOT autopay AND pay_due IS NOT NULL
-                             AND pay_due <= CURRENT_DATE + 62 ORDER BY pay_due""").fetchall()
+                             AND bill_state NOT IN ('verifica','doppione','no')
+                             AND pay_due <= CURRENT_DATE + 62 ORDER BY pay_due""").fetchall() if funzione_attiva(c, "bollette") else []
     if pag:
         parti.append("BOLLETTE E FATTURE DA PAGARE")
         parti += [f"- {r['title']}" + (f", {r['amount']:.2f} €".replace(".", ",") if r["amount"] is not None else "")

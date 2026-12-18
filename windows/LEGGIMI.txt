@@ -1,4 +1,4 @@
-TABULARIUM 3.3.1 - WINDOWS
+TABULARIUM 3.4.1 - WINDOWS
 ==========================
 L'archivio dei documenti di casa, per Windows 10/11.
 
@@ -33,6 +33,49 @@ FILE
 DOVE STA TUTTO
   C:\Tabularium  (dati\archivio = documenti, dati\backup = copie, log\ = registri, config.env = impostazioni)
   Database PostgreSQL come servizio "postgresql-tabularium" (porta 5433, solo dal computer stesso).
+
+NOVITA' DELLA VERSIONE 3.4.1
+  - Aggiunta l'esclusione di responsabilità in italiano (qui sotto, nel README, nella pagina
+    «Licenza e informazioni» di Tabularium e nel manuale).
+  - Pagina Licenza: precisato che gli avvisi sul telefono per le bollette contengono anche l'importo.
+
+ESCLUSIONE DI RESPONSABILITA'
+  Tabularium è distribuito gratuitamente, «così com'è», senza garanzie di alcun tipo. L'autore non è
+  responsabile di danni diretti o indiretti derivanti dall'uso o dall'impossibilità di usare il
+  programma, tra cui la perdita di documenti o di dati, scadenze o pagamenti mancati, dati letti in
+  modo errato (date, importi, codici) o avvisi non arrivati. Le informazioni lette automaticamente
+  vanno sempre verificate sul documento originale. Le copie di sicurezza, la protezione del computer e
+  della rete e la custodia delle password restano a carico di chi installa e usa il programma. Valgono
+  in ogni caso i termini della licenza GNU AGPL-3.0 (sezioni 15 e 16).
+
+NOVITA' DELLA VERSIONE 3.4
+  - Piu' caselle e-mail in «Documenti in arrivo» (per esempio la propria e quella dei genitori), ognuna
+    con nome, password per le app, cartella e mittenti. Per Gmail basta l'indirizzo: il server lo mette
+    Tabularium. La casella configurata con la 3.3 diventa la prima della lista.
+  - Bollette senza PDF: se il fornitore manda solo l'avviso («e' stata emessa la tua bolletta»),
+    Tabularium lo archivia come documento (copia del messaggio in PDF con il link all'area clienti), lo
+    mette in Scadenze › «Bollette da scaricare» e avvisa sul telefono. Scaricata la bolletta, si carica
+    nella scheda dell'avviso con «Sostituire il file con uno nuovo»: diventa la bolletta e i dati
+    vengono letti.
+  - Foto HEIC dell'iPhone convertite da sole in JPG (anteprima e lettura del testo funzionano).
+  - Aggiornamento: rilancia INSTALLA.BAT (installa il nuovo componente per le foto HEIC).
+
+NOVITA' DELLA VERSIONE 3.3.2
+  - Pannello «Funzioni» (Gestione › Funzioni, amministratore): si accende solo quello che serve
+    (bollette e pagamenti, documenti in arrivo, classificazione, scadenze ricorrenti, calendario,
+    avvisi, posta, unisci). Le funzioni spente spariscono da menu e pagine; i dati restano.
+    Nuove installazioni: si parte con l'essenziale (pulsante «Attiva tutto»).
+    Aggiornamenti: resta tutto acceso come prima.
+  - Bollette: letti anche fornitore, numero fattura, codice cliente (pulsante «Copia»), data di
+    emissione, indirizzo della fornitura, POD e PDR.
+  - «Bollette da verificare»: la prima bolletta di ogni fornitore si controlla una volta; Tabularium
+    impara dove si trovano i dati e le successive entrano da sole. Tornano da verificare se manca
+    un dato o l'importo e' piu' del doppio della media. Niente promemoria finche' non sono verificate.
+  - Doppioni: stessa bolletta in un file diverso -> «Salta», «Sostituisci» o «Tieni entrambe».
+  - Corretti: «Termine di pagamento» non riconosciuto; bollette con una falsa scadenza del documento
+    (per esempio la scadenza dell'offerta). Dopo l'aggiornamento i testi gia' letti vengono
+    riesaminati da soli (senza rifare la lettura): le bollette gia' caricate passano da «Bollette da
+    verificare».
 
 NOVITA' DELLA VERSIONE 3.3.1
   - Documenti in arrivo: pulsanti «Svuota scartati» e «Svuota importati» (i documenti in Tabularium

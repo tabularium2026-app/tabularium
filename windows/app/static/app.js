@@ -216,3 +216,14 @@ document.querySelectorAll('[data-visore]').forEach(function (v) {
     });
   });
 })();
+
+// v3.3.2: pulsante «Copia» (per esempio il codice cliente)
+document.querySelectorAll('[data-copia]').forEach(function (b) {
+  b.addEventListener('click', function () {
+    var campo = document.querySelector(b.dataset.copia);
+    if (!campo) return;
+    var fatto = function () { var t = b.textContent; b.textContent = 'Copiato'; setTimeout(function () { b.textContent = t; }, 1500); };
+    if (navigator.clipboard && window.isSecureContext) { navigator.clipboard.writeText(campo.value).then(fatto); }
+    else { campo.select(); try { document.execCommand('copy'); fatto(); } catch (e) {} }
+  });
+});

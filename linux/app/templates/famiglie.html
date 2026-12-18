@@ -16,6 +16,7 @@
   <p class="meta">Per cambiare il nome o i campi di una famiglia esistente premi «Modifica» e salva di nuovo: i documenti e i valori già inseriti restano.</p>
 </form>
 
+{% if fz.classifica %}
 <form method="post" action="/classifica" class="riquadro" style="max-width:640px;margin:1.25rem 0">
   <h2 style="margin-top:0">Classificazione automatica</h2>
   <p class="meta">Quando Tabularium ha letto un documento nuovo, lo confronta con quelli che hai già sistemato e propone famiglia, etichette (anche le persone il cui nome compare nel testo) e, se il titolo è solo il nome del file, un titolo. Più documenti classifichi, più le proposte diventano precise.</p>
@@ -26,6 +27,7 @@
     <button class="btn vuoto piccolo" name="azione" value="tutti" type="submit" title="Utile la prima volta, per i documenti caricati prima della versione 3.2">Cerca proposte per i documenti non classificati</button>
   </div>
 </form>
+{% endif %}
 
 <h2>Famiglie esistenti</h2>
 {% if famiglie %}

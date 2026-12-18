@@ -44,14 +44,16 @@
     </details>
     {% endif %}
     <details class="sez" data-sez="gestione" open>
-      <summary><h3>Gestione {% if scadenze_n or stato_allarme %}<span class="allarme piccolo" title="C'è qualcosa da guardare">!</span>{% endif %}</h3></summary>
+      <summary><h3>Gestione {% if scadenze_n or stato_allarme or n_verifica %}<span class="allarme piccolo" title="C'è qualcosa da guardare">!</span>{% endif %}</h3></summary>
       <a class="voce {{ 'on' if sel|default('') == 's' }}" href="/scadenze">Scadenze {% if scadenze_n %}<span class="allarme" title="Da rinnovare, da fare o da pagare">{{ scadenze_n }}</span>{% endif %}</a>
       {% if puo_scrivere %}<a class="voce {{ 'on' if sel|default('') == 'c' }}" href="/cestino">Cestino {% if n_cestino %}<span>{{ n_cestino }}</span>{% endif %}</a>{% endif %}
       <a class="voce {{ 'on' if sel|default('') == 't' }}" href="/telefono">Collega il telefono</a>
       {% if e_admin %}
-      <a class="voce {{ 'on' if sel|default('') == 'a' }}" href="/avvisi">Avvisi sul telefono</a>
-      <a class="voce {{ 'on' if sel|default('') == 'ar' }}" href="/arrivo">Documenti in arrivo</a>
-      <a class="voce {{ 'on' if sel|default('') == 'p' }}" href="/posta">Posta in uscita</a>
+      {% if fz.bollette %}<a class="voce {{ 'on' if sel|default('') == 'b' }}" href="/bollette">Bollette da verificare {% if n_verifica %}<span class="allarme" title="Bollette che aspettano un controllo">{{ n_verifica }}</span>{% endif %}</a>{% endif %}
+      {% if fz.avvisi %}<a class="voce {{ 'on' if sel|default('') == 'a' }}" href="/avvisi">Avvisi sul telefono</a>{% endif %}
+      {% if fz.arrivo_cartella or fz.arrivo_email %}<a class="voce {{ 'on' if sel|default('') == 'ar' }}" href="/arrivo">Documenti in arrivo</a>{% endif %}
+      {% if fz.posta %}<a class="voce {{ 'on' if sel|default('') == 'p' }}" href="/posta">Posta in uscita</a>{% endif %}
+      <a class="voce {{ 'on' if sel|default('') == 'fz' }}" href="/funzioni">Funzioni</a>
       <a class="voce {{ 'on' if sel|default('') == 'f' }}" href="/famiglie">Gestisci famiglie</a>
       <a class="voce {{ 'on' if sel|default('') == 'u' }}" href="/utenti">Utenti</a>
       <a class="voce {{ 'on' if sel|default('') == 'st' }}" href="/stato">Stato del sistema {% if stato_allarme %}<span class="allarme" title="C'è qualcosa da sistemare">!</span>{% endif %}</a>

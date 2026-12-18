@@ -28,6 +28,18 @@
   <p class="vuoto-msg">Nessun documento ha ancora una scadenza. Apri un documento, per esempio una carta d'identità o una polizza, e inserisci la data di scadenza.</p>
 {% endif %}
 
+{% if fz.bollette and da_scaricare %}
+<h2 id="da-scaricare">Bollette da scaricare</h2>
+<p class="meta">È arrivato l'avviso, ma il fornitore non ha allegato il PDF. Apri l'area clienti, scarica la bolletta e caricala nella scheda dell'avviso con «Sostituire il file con uno nuovo»: l'avviso diventa la bolletta e Tabularium ne legge i dati.</p>
+<ul class="da-scaricare">
+{% for a in da_scaricare %}
+  <li><a href="/doc/{{ a.id }}">{{ a.title }}</a>
+    {% if a.link %} · <a href="{{ a.link }}" target="_blank" rel="noopener noreferrer">Apri l'area clienti</a>{% endif %}
+    {% if puo_scrivere %}<form method="post" action="/doc/{{ a.id }}/avviso" style="display:inline"><input type="hidden" name="torna" value="/scadenze#da-scaricare"><button class="link-btn" type="submit">fatto / ignora</button></form>{% endif %}</li>
+{% endfor %}
+</ul>
+{% endif %}
+{% if fz.bollette %}
 <h2 id="bollette">Bollette e fatture da pagare</h2>
 <p class="meta">Tabularium legge importo e data di pagamento dalle bollette e dalle fatture che carichi (si possono sempre correggere nella pagina del documento). Ti avvisa una settimana prima, il giorno prima e il giorno stesso.</p>
 {% set da_pagare = bollette|rejectattr('autopay')|list %}
@@ -57,6 +69,9 @@
 </details>
 {% endif %}
 
+{% endif %}
+
+{% if fz.ricorrenti %}
 <h2 id="ricorrenti">Scadenze che si ripetono</h2>
 <p class="meta">Per le cose da fare a intervalli fissi: bollo, revisione, ISEE, 730, controllo della caldaia. Quando l'hai fatta premi «Fatto»: Tabularium sposta da solo la data alla volta successiva.</p>
 {% if ricorrenti %}
@@ -113,6 +128,9 @@
 </form>
 {% endif %}
 
+{% endif %}
+
+{% if fz.calendario %}
 <h2 id="calendario">Le scadenze nel calendario del telefono</h2>
 <p class="meta">Aggiungi questo calendario al telefono: tutte le scadenze, dei documenti e ricorrenti, compaiono nel calendario e si aggiornano da sole. Il telefono deve essere collegato al Wi-Fi di casa per ricevere gli aggiornamenti.</p>
 <div class="riquadro calendario-box">
@@ -135,4 +153,5 @@
     {% endif %}
   </div>
 </div>
+{% endif %}
 {% endblock %}

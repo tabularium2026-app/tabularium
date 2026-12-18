@@ -4,6 +4,7 @@
 <h1>Documenti in arrivo</h1>
 <p class="meta">Due modi per far entrare i documenti in Tabularium senza caricarli a mano: una cartella dove appoggiare i file e una casella e-mail dove inoltrare bollette e ricevute. I documenti entrano da soli, vengono letti e, se attiva, ricevono la proposta di classificazione.</p>
 
+{% if fz.arrivo_cartella %}
 <form method="post" action="/arrivo" class="riquadro" style="max-width:720px">
   <input type="hidden" name="azione" value="cartella">
   <h2 style="margin-top:0">La cartella «in-arrivo»</h2>
@@ -46,36 +47,29 @@
   </div>
 </div>
 
-<form method="post" action="/arrivo" class="riquadro" style="max-width:720px;margin-top:1.25rem" autocomplete="off">
-  <h2 style="margin-top:0">La casella e-mail</h2>
-  <p class="meta">Consigliato: crea un indirizzo solo per Tabularium (per esempio documenti.famiglia.rossi@gmail.com) e inoltraci bollette, ricevute e referti, oppure fai mandare lì le bollette dai fornitori. Ogni 5 minuti Tabularium legge i messaggi non letti e importa gli allegati PDF e le immagini. Per Gmail serve una «password per le app», come per la posta in uscita.</p>
-  <label class="spunta"><input type="checkbox" name="imap_on" value="1" {{ 'checked' if cfg.imap_on == '1' }}> Controlla la casella ogni 5 minuti</label>
-  <div class="due-campi">
-    <label class="campo">Server IMAP<input name="imap_host" value="{{ cfg.imap_host }}" placeholder="imap.gmail.com"></label>
-    <label class="campo" style="max-width:8rem">Porta<input name="imap_port" value="{{ cfg.imap_port }}" inputmode="numeric"></label>
-  </div>
-  <label class="campo">Sicurezza
-    <select name="imap_sec">
-      <option value="ssl" {{ 'selected' if cfg.imap_sec == 'ssl' }}>SSL (porta 993, la più comune)</option>
-      <option value="starttls" {{ 'selected' if cfg.imap_sec == 'starttls' }}>STARTTLS (porta 143)</option>
-      <option value="none" {{ 'selected' if cfg.imap_sec == 'none' }}>Nessuna (sconsigliato)</option>
-    </select>
-  </label>
-  <label class="campo">Utente (di solito l'indirizzo e-mail)<input name="imap_user" value="{{ cfg.imap_user }}" autocomplete="off"></label>
-  <label class="campo">Password {% if ha_password %}<span class="meta">(salvata: lascia vuoto per non cambiarla)</span>{% endif %}<input type="password" name="imap_pass" autocomplete="new-password"></label>
-  <label class="campo">Cartella della casella<input name="imap_cartella" value="{{ cfg.imap_cartella }}"></label>
-  <label class="campo">Solo da questi mittenti (facoltativo, separati da virgola; va bene anche solo il dominio)
-    <input name="imap_da" value="{{ cfg.imap_da }}" placeholder="mario.rossi@gmail.com, enel.com, comune.piacenza.it">
-  </label>
-  <label class="spunta"><input type="checkbox" name="imap_letti" value="1" {{ 'checked' if cfg.imap_letti == '1' }}> Segna come letti i messaggi da cui ha preso documenti</label>
-  <div class="azioni" style="margin-top:.75rem">
-    <button class="btn piccolo" type="submit" name="azione" value="salva">Salva</button>
-    <button class="btn vuoto piccolo" type="submit" name="azione" value="prova">Salva e prova il collegamento</button>
-    <button class="btn vuoto piccolo" type="submit" name="azione" value="ora">Salva e controlla adesso</button>
-  </div>
-  {% if cfg.imap_ultimo %}<p class="meta">Ultimo controllo: {{ cfg.imap_ultimo }} — {{ cfg.imap_esito }}</p>{% endif %}
-  <p class="meta">La password viene conservata cifrata nel database. Gli allegati dei messaggi letti non vengono cancellati dalla casella.</p>
-</form>
+{% endif %}
+
+{% if fz.arrivo_email %}
+<section class="riquadro" id="caselle" style="max-width:760px;margin-top:1.25rem">
+  <h2 style="margin-top:0">Le caselle e-mail</h2>
+  <p class="meta">Puoi collegare più caselle, per esempio la tua e quella dei genitori. Ogni 5 minuti Tabularium legge i messaggi non letti e importa gli allegati PDF e le immagini.{% if fz.bollette %} Se arriva l'avviso di una bolletta <strong>senza PDF</strong> (da scaricare dall'area clienti del fornitore), Tabularium archivia l'avviso e ti ricorda di scaricarla.{% endif %}</p>
+  <p class="meta">Per Gmail: attiva la verifica in due passaggi e crea una «password per le app» (account Google › Sicurezza); scrivi l'indirizzo e quella password, il server lo mette Tabularium.</p>
+
+  {% for r in caselle %}
+  <details class="casella" id="casella-{{ r.id }}">
+    <summary><strong>{{ r.name or r.username }}</strong> <span class="meta">{{ r.username }}</span>
+      <span class="st-{{ 'ok' if r.active else 'off' }}">{{ 'attiva' if r.active else 'in pausa' }}</span>
+      {% if r.last_check %}<br><span class="meta">Ultimo controllo {{ r.last_check }}: {{ r.last_result }}</span>{% endif %}</summary>
+    {% set m = r %}{% include "_casella.html" %}
+  </details>
+  {% endfor %}
+
+  <details class="casella" {{ 'open' if not caselle }}>
+    <summary><strong>+ Aggiungi una casella</strong></summary>
+    {% set m = None %}{% include "_casella.html" %}
+  </details>
+</section>
+{% endif %}
 
 <h2>Ultimi arrivi</h2>
 {% if log %}

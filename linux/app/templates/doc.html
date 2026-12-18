@@ -28,7 +28,20 @@
   {% endif %}
 </div>
 {% endif %}
-{% if doc.pay_due and not doc.paid and not doc.autopay and puo_scrivere and not doc.deleted_at %}
+{% if fz.bollette and doc.extra and doc.extra.da_scaricare and not doc.deleted_at %}
+<div class="riquadro da-pagare" role="status">
+  <p><strong>Bolletta da scaricare.</strong> Il fornitore ha mandato solo l'avviso{% if doc.extra.avviso_del %} (il {{ doc.extra.avviso_del }}){% endif %}, senza il PDF.</p>
+  <ol class="meta">
+    <li>{% if doc.extra.link_area %}<a href="{{ doc.extra.link_area }}" target="_blank" rel="noopener noreferrer">Apri l'area clienti</a>{% else %}Apri l'area clienti o l'app del fornitore{% endif %} e scarica la bolletta in PDF.</li>
+    <li>Qui sotto apri «Sostituire il file con uno nuovo» e carica il PDF: questo avviso diventa la bolletta e Tabularium ne legge importo e scadenza.</li>
+  </ol>
+  {% if puo_scrivere %}<form method="post" action="/doc/{{ doc.id }}/avviso" class="azioni"><button class="btn vuoto piccolo" type="submit">Non serve: togli il promemoria</button></form>{% endif %}
+</div>
+{% endif %}
+{% if fz.bollette and doc.bill_state in ('verifica', 'doppione') and e_admin %}
+<p class="avviso" role="status">Questa bolletta aspetta un controllo{% if doc.bill_state == 'doppione' %} (possibile doppione){% endif %}. <a href="/bollette#b{{ doc.id }}">Verifica</a></p>
+{% endif %}
+{% if fz.bollette and doc.pay_due and not doc.paid and not doc.autopay and puo_scrivere and not doc.deleted_at and doc.bill_state not in ('verifica', 'doppione') %}
 <div class="riquadro da-pagare" role="status">
   <strong>Da pagare{% if doc.amount is not none %}: {{ ('%.2f'|format(doc.amount)).replace('.', ',') }} €{% endif %}</strong>
   entro il {{ doc.pay_due.strftime('%d/%m/%Y') }}.
@@ -71,10 +84,12 @@
       <button class="btn vuoto piccolo" type="submit" title="Apre il documento pronto da stampare">Stampa</button>
     </form>
     {% endif %}
+    {% if fz.posta %}
     <form method="post" action="/invia" style="display:inline">
       <input type="hidden" name="ids" value="{{ doc.id }}">
       <button class="btn vuoto piccolo" type="submit" title="Invia questo documento per e-mail">Invia per e-mail</button>
     </form>
+    {% endif %}
     {% if doc.mime == 'application/pdf' or doc.mime.startswith('image/') %}
     <details class="filigrana">
       <summary>Scarica una copia con filigrana</summary>
@@ -185,18 +200,31 @@
         <label class="spunta"><input type="checkbox" name="expiry_off" {{ 'checked' if doc.expiry_off }}> Non avvisarmi più (documento rinnovato o non più valido)</label>
       </fieldset>
 
+      {% if fz.bollette %}
       <fieldset class="gruppo">
         <legend>Pagamento (bollette e fatture)</legend>
         <div class="due-campi">
           <label class="campo">Importo (€)<input name="amount" inputmode="decimal" value="{{ ('%.2f'|format(doc.amount)).replace('.', ',') if doc.amount is not none else '' }}" placeholder="84,50"></label>
           <label class="campo">Da pagare entro<input type="date" name="pay_due" value="{{ doc.pay_due or '' }}"></label>
         </div>
+        <div class="griglia-campi">
+          <label class="campo">Fornitore<input name="supplier" value="{{ doc.supplier or '' }}"></label>
+          <label class="campo">Numero fattura<input name="invoice_no" value="{{ doc.invoice_no or '' }}"></label>
+          <label class="campo">Codice cliente
+            <span class="con-pulsante"><input name="customer_code" id="cod-cliente" value="{{ doc.customer_code or '' }}">
+            {% if doc.customer_code %}<button class="btn vuoto piccolo copia-btn" type="button" data-copia="#cod-cliente" title="Copia il codice cliente">Copia</button>{% endif %}</span></label>
+          <label class="campo">Data di emissione<input type="date" name="issue_date" value="{{ doc.issue_date or '' }}"></label>
+          <label class="campo">POD (luce)<input name="pod" value="{{ doc.pod or '' }}"></label>
+          <label class="campo">PDR (gas)<input name="pdr" value="{{ doc.pdr or '' }}"></label>
+        </div>
+        <label class="campo">Indirizzo della fornitura<input name="supply_addr" value="{{ doc.supply_addr or '' }}"></label>
         {% if doc.pay_auto and (doc.amount is not none or doc.pay_due) %}
           <p class="avviso-auto">Importo e data letti automaticamente dal documento: controlla e premi «Salva modifiche».</p>
         {% endif %}
         <label class="spunta"><input type="checkbox" name="paid" {{ 'checked' if doc.paid }}> Pagata</label>
         <label class="spunta"><input type="checkbox" name="autopay" {{ 'checked' if doc.autopay }}> Addebito automatico sul conto (non serve il promemoria)</label>
       </fieldset>
+      {% endif %}
       {% if doc.extra and (doc.extra.targa or doc.extra.polizza) %}
       <p class="meta dati-letti">Letto nel documento:
         {% if doc.extra.targa %}targa <strong>{{ doc.extra.targa }}</strong>{% endif %}{% if doc.extra.targa and doc.extra.polizza %} · {% endif %}{% if doc.extra.polizza %}polizza n. <strong>{{ doc.extra.polizza }}</strong>{% endif %}</p>
