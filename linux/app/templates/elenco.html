@@ -1,0 +1,94 @@
+{% extends "base.html" %}
+{% block title %}{{ spec.titolo }} - Tabularium{% endblock %}
+{% block corpo %}
+<p class="briciole">Casa e famiglia</p>
+{% if schede|length > 1 %}<nav class="schede" aria-label="Casa e famiglia">{% for k, t in schede %}<a class="{{ 'on' if k == tipo }}" href="{{ '/emergenza' if k == 'emergenza' else '/elenco/' ~ k }}">{{ t }}</a>{% endfor %}</nav>{% endif %}
+<h1>{{ spec.titolo }}</h1>
+<p class="meta">{{ spec.intro }}</p>
+
+{% if righe %}
+<table class="tab elenco elenco-{{ tipo }}">
+  <thead><tr>
+    {% if tipo == 'persone' %}<th>Nome</th><th>Come lo chiamate</th><th>Bollette e documenti</th>
+    {% elif tipo == 'case' %}<th>Casa</th><th>Indirizzo</th><th>Bollette</th>
+    {% elif tipo == 'conti' %}<th>Nome</th><th>Tipo</th><th>Titolare</th><th>Uscita dei soldi</th><th>Bollette</th>
+    {% else %}<th>Nome</th><th>Cosa fa</th><th>Recapiti</th>{% endif %}
+    <th></th>
+  </tr></thead>
+  <tbody>
+  {% for r in righe %}
+    <tr class="{{ 'spento' if tipo == 'conti' and not r.active }}">
+    {% if tipo == 'persone' %}
+      <td><strong>{{ r.name }}</strong>{% if r.notes %}<br><span class="meta">{{ r.notes }}</span>{% endif %}</td><td>{{ r.short }}</td><td>{{ usi.get(r.id, 0) }}</td>
+    {% elif tipo == 'case' %}
+      <td><strong>{{ r.name }}</strong>{% if r.notes %}<br><span class="meta">{{ r.notes }}</span>{% endif %}</td><td>{{ r.address }}</td><td>{{ usi.get(r.id, 0) }}</td>
+    {% elif tipo == 'conti' %}
+      <td><strong>{{ r.name }}</strong>{% if r.last4 %} <span class="meta">…{{ r.last4 }}</span>{% endif %}{% if r.bank %}<br><span class="meta">{{ r.bank }}</span>{% endif %}{% if not r.active %}<br><span class="meta">non più in uso</span>{% endif %}</td>
+      <td>{{ tipi_conto.get(r.kind, r.kind) }}</td>
+      <td>{{ r.titolare or '' }}</td>
+      <td>{% if r.kind == 'credito' %}{% if r.charge_day %}il {{ r.charge_day }} del mese dopo{% else %}<span class="meta">giorno non indicato</span>{% endif %}{% if r.collegato %}, da {{ r.collegato }}{% if r.collegato4 %} …{{ r.collegato4 }}{% endif %}{% endif %}{% elif r.kind == 'conto' %}il giorno della scadenza{% if r.purpose %}<br><span class="meta">{{ scopi[r.purpose] }}</span>{% endif %}{% else %}subito{% if r.collegato %}, da {{ r.collegato }}{% if r.collegato4 %} …{{ r.collegato4 }}{% endif %}{% else %} <span class="meta">(conto non indicato)</span>{% endif %}{% endif %}</td>
+      <td>{{ usi.get(r.id, 0) }}</td>
+    {% else %}
+      <td><strong>{{ r.name }}</strong>{% if r.notes %}<br><span class="meta">{{ r.notes }}</span>{% endif %}</td>
+      <td>{{ r.category }}</td>
+      <td class="recapiti">
+        {% if r.phone %}<a href="tel:{{ r.phone|replace(' ', '') }}">📞 {{ r.phone }}</a><br>{% endif %}
+        {% if r.email %}<a href="mailto:{{ r.email }}">✉ {{ r.email }}</a><br>{% endif %}
+        {% if r.website %}<a href="{{ r.website if '://' in r.website else 'https://' ~ r.website }}" target="_blank" rel="noopener">🌐 {{ r.website }}</a><br>{% endif %}
+        {% if r.address %}<span class="meta">{{ r.address }}</span>{% endif %}
+      </td>
+    {% endif %}
+      <td class="azioni-riga">{% if puo_scrivere %}<a class="btn vuoto piccolo" href="/elenco/{{ tipo }}?modifica={{ r.id }}#modulo">Modifica</a>
+        <form method="post" action="/elenco/{{ tipo }}/{{ r.id }}/elimina" class="in-linea" onsubmit="return confirm('Eliminare «{{ r.name|e }}»? I documenti collegati restano, senza questo collegamento.')">
+          <button class="btn vuoto piccolo pericolo" type="submit">Elimina</button></form>{% endif %}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p class="vuoto-msg">Ancora nessun{{ 'a' if tipo in ('persone','case') else '' }} {{ spec.uno }}.</p>
+{% endif %}
+
+{% if puo_scrivere %}
+<form method="post" action="/elenco/{{ tipo }}/salva" class="riquadro modulo-elenco" id="modulo" autocomplete="off">
+  <h2>{% if voce %}Modifica «{{ voce.name }}»{% else %}Aggiungi {{ 'una' if tipo in ('persone','case') else 'un' }} {{ spec.uno }}{% endif %}</h2>
+  {% if voce %}<input type="hidden" name="id" value="{{ voce.id }}">{% endif %}
+  <div class="griglia-campi">
+  {% for campo, etichetta, genere, obblig in spec.campi %}
+    {% set v = voce[campo] if voce else (nuovo if campo == 'name' else none) %}
+    {% if genere == 'si_no' %}
+      <label class="spunta"><input type="checkbox" name="{{ campo }}" {{ 'checked' if (v if voce else true) }}> {{ etichetta }}</label>
+    {% else %}
+    <label class="campo campo-{{ campo }}">{{ etichetta }}
+      {% if genere == 'tipo' %}
+        <select name="{{ campo }}" id="tipo-conto">{% for k, n in tipi_conto.items() %}<option value="{{ k }}" {{ 'selected' if v == k }}>{{ n }}</option>{% endfor %}</select>
+      {% elif genere == 'scopo' %}
+        <select name="{{ campo }}">{% for k, n in scopi.items() %}<option value="{{ k }}" {{ 'selected' if v == k }}>{{ n }}</option>{% endfor %}</select>
+      {% elif genere == 'persona' %}
+        <select name="{{ campo }}"><option value="">—</option>{% for p in persone %}<option value="{{ p.id }}" {{ 'selected' if v == p.id }}>{{ p.name }}</option>{% endfor %}</select>
+      {% elif genere == 'conto' %}
+        <select name="{{ campo }}"><option value="">—</option>{% for p in conti_c %}{% if (not voce or p.id != voce.id) and p.kind == 'conto' %}<option value="{{ p.id }}" {{ 'selected' if v == p.id }}>{{ p.name }}{% if p.last4 %} …{{ p.last4 }}{% endif %}</option>{% endif %}{% endfor %}</select>
+      {% elif genere == 'giorno' %}
+        <input name="{{ campo }}" type="number" min="1" max="31" value="{{ v or '' }}" placeholder="es. 10">
+      {% elif genere == 'last4' %}
+        <input name="{{ campo }}" inputmode="numeric" maxlength="4" pattern="[0-9]{4}" value="{{ v or '' }}" placeholder="1234">
+      {% elif genere == 'tel' %}
+        <input name="{{ campo }}" type="tel" value="{{ v or '' }}">
+      {% elif genere == 'email' %}
+        <input name="{{ campo }}" type="email" value="{{ v or '' }}">
+      {% else %}
+        <input name="{{ campo }}" value="{{ v or '' }}" {{ 'required' if obblig }}>
+      {% endif %}
+    </label>
+    {% endif %}
+  {% endfor %}
+  </div>
+  {% if tipo == 'conti' %}<p class="meta">Solo le ultime 4 cifre: mai il numero completo, l'IBAN, il PIN o il codice di sicurezza.
+    Per ogni carta indica il conto da cui escono i soldi; per le carte di credito anche il giorno del mese in cui la banca addebita le spese del mese prima.</p>{% endif %}
+  <div class="azioni">
+    <button class="btn" type="submit">{{ 'Salva le modifiche' if voce else 'Aggiungi' }}</button>
+    {% if voce %}<a class="btn vuoto" href="/elenco/{{ tipo }}">Annulla</a>{% endif %}
+  </div>
+</form>
+{% endif %}
+{% endblock %}

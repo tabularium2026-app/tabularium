@@ -18,8 +18,12 @@ AGG=0; SIC=0
 if [ -x /usr/lib/update-notifier/apt-check ]; then
   R="$(/usr/lib/update-notifier/apt-check 2>&1 || true)"
   if [[ "$R" =~ ^([0-9]+)\;([0-9]+) ]]; then AGG="${BASH_REMATCH[1]}"; SIC="${BASH_REMATCH[2]}"; fi
-else
+elif command -v apt >/dev/null; then
   AGG="$(apt list --upgradable 2>/dev/null | grep -c upgradable || true)"
+elif command -v checkupdates >/dev/null; then   # v3.7: Arch (pacman-contrib)
+  AGG="$(checkupdates 2>/dev/null | wc -l || true)"
+elif command -v pacman >/dev/null; then
+  AGG="$(pacman -Qu 2>/dev/null | wc -l || true)"
 fi
 RIAVVIO=false; [ -f /var/run/reboot-required ] && RIAVVIO=true
 mkdir -p "${DATI_PATH}/backup"

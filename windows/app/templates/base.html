@@ -9,7 +9,7 @@
   <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
   <link rel="manifest" href="/static/manifest.webmanifest">
   <meta name="theme-color" content="#1f6b65">
-  <link rel="stylesheet" href="/static/style.css">
+  <link rel="stylesheet" href="/static/style.css?v={{ versione }}">
 </head>
 <body>
 <header class="top">
@@ -43,22 +43,30 @@
       {% endfor %}
     </details>
     {% endif %}
-    <details class="sez" data-sez="gestione" open>
-      <summary><h3>Gestione {% if scadenze_n or stato_allarme or n_verifica %}<span class="allarme piccolo" title="C'è qualcosa da guardare">!</span>{% endif %}</h3></summary>
-      <a class="voce {{ 'on' if sel|default('') == 's' }}" href="/scadenze">Scadenze {% if scadenze_n %}<span class="allarme" title="Da rinnovare, da fare o da pagare">{{ scadenze_n }}</span>{% endif %}</a>
-      {% if puo_scrivere %}<a class="voce {{ 'on' if sel|default('') == 'c' }}" href="/cestino">Cestino {% if n_cestino %}<span>{{ n_cestino }}</span>{% endif %}</a>{% endif %}
-      <a class="voce {{ 'on' if sel|default('') == 't' }}" href="/telefono">Collega il telefono</a>
-      {% if e_admin %}
-      {% if fz.bollette %}<a class="voce {{ 'on' if sel|default('') == 'b' }}" href="/bollette">Bollette da verificare {% if n_verifica %}<span class="allarme" title="Bollette che aspettano un controllo">{{ n_verifica }}</span>{% endif %}</a>{% endif %}
-      {% if fz.avvisi %}<a class="voce {{ 'on' if sel|default('') == 'a' }}" href="/avvisi">Avvisi sul telefono</a>{% endif %}
-      {% if fz.arrivo_cartella or fz.arrivo_email %}<a class="voce {{ 'on' if sel|default('') == 'ar' }}" href="/arrivo">Documenti in arrivo</a>{% endif %}
-      {% if fz.posta %}<a class="voce {{ 'on' if sel|default('') == 'p' }}" href="/posta">Posta in uscita</a>{% endif %}
-      <a class="voce {{ 'on' if sel|default('') == 'fz' }}" href="/funzioni">Funzioni</a>
-      <a class="voce {{ 'on' if sel|default('') == 'f' }}" href="/famiglie">Gestisci famiglie</a>
-      <a class="voce {{ 'on' if sel|default('') == 'u' }}" href="/utenti">Utenti</a>
-      <a class="voce {{ 'on' if sel|default('') == 'st' }}" href="/stato">Stato del sistema {% if stato_allarme %}<span class="allarme" title="C'è qualcosa da sistemare">!</span>{% endif %}</a>
-      {% endif %}
+    {% set sl = sel|default('') %}
+    <details class="sez" data-sez="documenti" open>
+      <summary><h3>Documenti</h3></summary>
+      {% if fz.ricerca %}<a class="voce {{ 'on' if sl == 'ricerca' }}" href="/ricerca">Ricerca avanzata</a>{% endif %}
+      {% if fz.cosa_serve %}<a class="voce {{ 'on' if sl == 'cs' }}" href="/cosa-serve">Cosa serve per…</a>{% endif %}
+      {% if fz.cartella730 %}<a class="voce {{ 'on' if sl == '730' }}" href="/730">Cartella 730</a>{% endif %}
+      {% if puo_scrivere %}<a class="voce {{ 'on' if sl == 'c' }}" href="/cestino">Cestino {% if n_cestino %}<span>{{ n_cestino }}</span>{% endif %}</a>{% endif %}
+      <a class="voce {{ 'on' if sl == 't' }}" href="/telefono">Collega il telefono</a>
     </details>
+    <details class="sez" data-sez="dafare" open>
+      <summary><h3>Da fare {% if scadenze_n or n_verifica or n_manut or n_uscite or n_garanzie %}<span class="allarme piccolo" title="C'è qualcosa da guardare">!</span>{% endif %}</h3></summary>
+      <a class="voce {{ 'on' if sl == 's' }}" href="/scadenze">Scadenze {% if scadenze_n %}<span class="allarme" title="Da rinnovare, da fare o da pagare">{{ scadenze_n }}</span>{% endif %}</a>
+      {% if e_admin and fz.bollette %}<a class="voce {{ 'on' if sl == 'b' }}" href="/bollette">Bollette da verificare {% if n_verifica %}<span class="allarme" title="Bollette che aspettano un controllo">{{ n_verifica }}</span>{% endif %}</a>{% endif %}
+      {% if fz.conti %}<a class="voce {{ 'on' if sl == 'us' }}" href="/uscite">Uscite per conto {% if n_uscite %}<span class="allarme" title="Soldi che escono nei prossimi 3 giorni">{{ n_uscite }}</span>{% endif %}</a>{% endif %}
+      {% if fz.garanzie %}<a class="voce {{ 'on' if sl == 'gar' }}" href="/garanzie">Garanzie {% if n_garanzie %}<span class="allarme" title="Garanzie che finiscono entro un mese">{{ n_garanzie }}</span>{% endif %}</a>{% endif %}
+      {% if fz.manutenzioni %}<a class="voce {{ 'on' if sl == 'mn' }}" href="/manutenzioni">Manutenzioni {% if n_manut %}<span class="allarme" title="Da fare presto">{{ n_manut }}</span>{% endif %}</a>{% endif %}
+    </details>
+    {% if fz.persone or fz.case or fz.conti or fz.rubrica or fz.emergenza %}
+    {% set primo = '/elenco/persone' if fz.persone else '/elenco/case' if fz.case else '/elenco/conti' if fz.conti else '/elenco/rubrica' %}
+    <a class="voce voce-sez {{ 'on' if sl.startswith('el-') }}" href="{{ primo }}">Casa e famiglia</a>
+    {% endif %}
+    {% if e_admin %}
+    <a class="voce voce-sez {{ 'on' if sl in ('imp','fz','a','ar','p','f','u','st') }}" href="/impostazioni">Impostazioni {% if stato_allarme %}<span class="allarme" title="C'è qualcosa da sistemare">!</span>{% endif %}</a>
+    {% endif %}
   </aside>
   <main class="contenuto">
     {% if msg|default('') %}
@@ -72,6 +80,6 @@
     </footer>
   </main>
 </div>
-<script src="/static/app.js"></script>
+<script src="/static/app.js?v={{ versione }}"></script>
 </body>
 </html>

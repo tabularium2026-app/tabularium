@@ -195,11 +195,11 @@ document.querySelectorAll('[data-visore]').forEach(function (v) {
 // v3.2: scadenze ricorrenti - scegliendo un tipo noto propone l'intervallo giusto
 (function () {
   var t = document.querySelector('input[list="tipi-ricorrenti"]');
-  var sel = document.getElementById('ric-mesi');
+  var sel = document.querySelector('.sel-mesi');
   if (!t || !sel) return;
   t.addEventListener('change', function () {
     var o = document.querySelector('#tipi-ricorrenti option[value="' + t.value.replace(/"/g, '') + '"]');
-    if (o && o.dataset.mesi) sel.value = o.dataset.mesi;
+    if (o && o.dataset.mesi) { sel.value = o.dataset.mesi; sel.dispatchEvent(new Event('change')); }
   });
 })();
 
@@ -323,3 +323,163 @@ document.querySelectorAll('[data-copia]').forEach(function (b) {
   });
   document.addEventListener('keydown', function (e) { if (e.key === 'Escape') chiudi(); });
 })();
+
+// v3.5: nel modulo «Conti e carte» i campi della carta di credito si vedono solo per le carte di credito
+(function () {
+  var tipo = document.getElementById('tipo-conto');
+  if (!tipo) return;
+  function aggiorna() {
+    var cc = tipo.value === 'credito', carta = tipo.value !== 'conto';
+    document.querySelectorAll('.campo-charge_day').forEach(function (e) { e.hidden = !cc; });
+    document.querySelectorAll('.campo-linked_id').forEach(function (e) { e.hidden = !carta; });
+    document.querySelectorAll('.campo-purpose').forEach(function (e) { e.hidden = carta; });
+  }
+  tipo.addEventListener('change', aggiorna); aggiorna();
+})();
+
+// v3.5.1: righe delle condizioni della ricerca avanzata
+(function () {
+  var dati = document.getElementById('q-dati');
+  var box = document.getElementById('condizioni');
+  if (!dati || !box) return;
+  try { dati = JSON.parse(dati.textContent); } catch (e) { return; }
+  function el(tag, attr) { var e = document.createElement(tag); for (var k in (attr || {})) e.setAttribute(k, attr[k]); return e; }
+  function opzioni(sel, lista, val) {
+    lista.forEach(function (x) { var o = el('option', { value: x[0] }); o.textContent = x[1]; if (String(x[0]) === String(val)) o.selected = true; sel.appendChild(o); });
+  }
+  function riga(div, c, o, v, v2) {
+    div.innerHTML = '';
+    var sc = el('select', { name: 'c', 'aria-label': 'Campo' });
+    opzioni(sc, Object.keys(dati.campi).map(function (k) { return [k, dati.campi[k][0]]; }), c);
+    var campo = sc.value, tipo = dati.campi[campo][1];
+    var so = el('select', { name: 'o', 'aria-label': 'Confronto' });
+    opzioni(so, dati.operatori[tipo], o);
+    var vals = el('div', { 'class': 'valori' });
+    var iv, multi = null, iv2 = el('input', { name: 'v2', placeholder: 'e …' });
+    if (tipo === 'scelta' || tipo === 'etichetta') {
+      // v3.5.2: si possono scegliere più valori (caselle da spuntare); il valore viaggia come "3,7,9"
+      iv = el('input', { type: 'hidden', name: 'v' });
+      iv.value = v || '';
+      multi = el('div', { 'class': 'multi', role: 'group', 'aria-label': 'Valori' });
+      var gia = String(v || '').split(',');
+      var lista = dati.liste[campo] || [];
+      var filtro = null;
+      if (lista.length > 8) {
+        filtro = el('input', { type: 'search', placeholder: 'filtra…', 'class': 'filtro-multi' });
+        multi.appendChild(filtro);
+      }
+      var elenco = el('div', { 'class': 'voci-multi' });
+      function aggiornaValore() {
+        iv.value = Array.prototype.filter.call(elenco.querySelectorAll('input'), function (x) { return x.checked; })
+          .map(function (x) { return x.value; }).join(',');
+      }
+      lista.forEach(function (x) {
+        var lab = el('label'), cb = el('input', { type: 'checkbox', value: x[0] });
+        if (gia.indexOf(String(x[0])) >= 0) cb.checked = true;
+        cb.addEventListener('change', aggiornaValore);
+        lab.appendChild(cb); lab.appendChild(document.createTextNode(' ' + x[1])); elenco.appendChild(lab);
+      });
+      if (!lista.length) elenco.textContent = 'Nessun valore disponibile';
+      if (filtro) filtro.addEventListener('input', function () {
+        var f = filtro.value.toLowerCase();
+        Array.prototype.forEach.call(elenco.children, function (l) {
+          l.style.display = (!f || l.textContent.toLowerCase().indexOf(f) >= 0 || l.querySelector('input').checked) ? '' : 'none';
+        });
+      });
+      multi.appendChild(elenco);
+      vals.appendChild(multi);
+    } else {
+      iv = el('input', { name: 'v' });
+      iv.placeholder = tipo === 'data' ? 'gg/mm/aaaa o oggi+30' : tipo === 'numero' ? 'es. 100,50' : 'valore';
+      iv.value = v || '';
+    }
+    iv2.value = v2 || '';
+    vals.appendChild(iv); vals.appendChild(iv2);
+    var tolgo = el('button', { type: 'button', 'class': 'link-btn', title: 'Togli questa condizione' });
+    tolgo.textContent = '✕';
+    tolgo.addEventListener('click', function () { if (box.children.length > 1) div.remove(); else riga(div, campo, '', '', ''); });
+    function aggiorna() {
+      var op = so.value;
+      var senza = (op === 'vuoto' || op === 'pieno' || tipo === 'si_no');
+      (multi || iv).style.visibility = senza ? 'hidden' : 'visible';
+      iv2.style.display = op === 'tra' ? '' : 'none';
+    }
+    sc.addEventListener('change', function () { riga(div, sc.value, '', '', ''); });
+    so.addEventListener('change', aggiorna);
+    div.appendChild(sc); div.appendChild(so); div.appendChild(vals); div.appendChild(tolgo);
+    aggiorna();
+  }
+  Array.prototype.forEach.call(box.querySelectorAll('.cond'), function (d) {
+    var c = d.dataset.c in dati.campi ? d.dataset.c : Object.keys(dati.campi)[0];
+    riga(d, c, d.dataset.o, d.dataset.v, d.dataset.v2);
+  });
+  document.getElementById('aggiungi-cond').addEventListener('click', function () {
+    var d = el('div', { 'class': 'cond' }); box.appendChild(d); riga(d, 'doc_date', '>=', '', '');
+  });
+  var tutti = document.getElementById('tutti-q');
+  if (tutti) tutti.addEventListener('change', function () {
+    document.querySelectorAll('.sel-q').forEach(function (x) { x.checked = tutti.checked; });
+  });
+  var fr = document.getElementById('f-risultato');
+  if (fr) fr.addEventListener('submit', function (e) {
+    if (!fr.querySelector('.sel-q:checked')) { e.preventDefault(); alert('Scegli almeno un documento con la casella a sinistra.'); }
+  });
+})();
+
+// v3.6: nella pagina Funzioni, spegnendo una funzione base quelle che la richiedono si mostrano ferme
+(function () {
+  var form = document.querySelector('.funzioni-form');
+  if (!form) return;
+  function aggiorna() {
+    form.querySelectorAll('li[data-richiede]').forEach(function (li) {
+      var req = li.getAttribute('data-richiede');
+      if (!req) return;
+      var ok = req.split(',').every(function (k) {
+        var b = form.querySelector('input[name="' + k + '"]');
+        return b && b.checked;
+      });
+      li.classList.toggle('in-attesa', !ok);
+    });
+  }
+  form.addEventListener('change', aggiorna); aggiorna();
+})();
+
+// v3.6: «ogni … mesi (scrivi tu)» mostra il campo per il numero di mesi
+(function () {
+  document.querySelectorAll('.sel-mesi').forEach(function (sel) {
+    var campo = sel.form && sel.form.querySelector('.campo-mesi-n');
+    if (!campo) return;
+    function aggiorna() { campo.hidden = sel.value !== '-1'; }
+    sel.addEventListener('change', aggiorna); aggiorna();
+  });
+})();
+
+// v3.6: pulsanti che aprono una riga nascosta (es. «Fatto» delle manutenzioni)
+document.addEventListener('click', function (e) {
+  var b = e.target.closest('[data-apri]');
+  if (!b) return;
+  var r = document.getElementById(b.getAttribute('data-apri'));
+  if (r) { r.hidden = !r.hidden; if (!r.hidden) { var f = r.querySelector('input,select'); if (f) f.focus(); } }
+});
+
+// v3.7: pulsanti che riempiono un campo con un valore proposto (es. fine garanzia)
+document.addEventListener('click', function (e) {
+  var b = e.target.closest('[data-riempi]');
+  if (!b) return;
+  var f = b.form || b.closest('form') || document;
+  var c = f.querySelector('[name="' + b.getAttribute('data-riempi') + '"]');
+  if (c) { c.value = b.getAttribute('data-valore'); c.focus(); }
+});
+
+// v3.7: modelli delle tasse nella pagina delle uscite
+document.addEventListener('click', function (e) {
+  var b = e.target.closest('[data-modello-nome]');
+  if (!b) return;
+  var f = b.closest('form');
+  f.querySelector('[name="name"]').value = b.getAttribute('data-modello-nome');
+  var cat = f.querySelector('[name="category"]'); if (cat) cat.value = 'Tasse';
+  var m = f.querySelector('[name="months"]'); if (m) { m.value = b.getAttribute('data-modello-mesi'); m.dispatchEvent(new Event('change')); }
+  var d = b.getAttribute('data-modello-data');
+  var nd = f.querySelector('[name="next_date"]'); if (nd) nd.value = d;
+  var a = f.querySelector('[name="amount"]'); if (a) a.focus();
+});

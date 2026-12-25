@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block title %}Impostazioni - Tabularium{% endblock %}
+{% block corpo %}
+<h1>Impostazioni</h1>
+<p class="meta">Tutte le impostazioni in un posto. Le schede delle funzioni spente non compaiono: accendile da «Funzioni».</p>
+<div class="schede-imp">
+  {% for url, titolo, testo, icona in schede %}
+  <a class="scheda-imp" href="{{ url }}">
+    <span class="icona-imp" aria-hidden="true">{{ icona }}</span>
+    <strong>{{ titolo }}{% if url == '/stato' and stato_allarme %} <span class="allarme">!</span>{% endif %}</strong>
+    <span class="meta">{{ testo }}</span>
+  </a>
+  {% endfor %}
+</div>
+{% endblock %}

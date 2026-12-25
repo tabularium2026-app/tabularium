@@ -1,0 +1,128 @@
+{% extends "base.html" %}
+{% block title %}Uscite per conto - Tabularium{% endblock %}
+{% macro eur(v) %}{{ ('%.2f'|format(v or 0)).replace('.', ',') }} €{% endmacro %}
+{% block corpo %}
+<h1>Uscite per conto</h1>
+<p class="meta">Quanto esce da ogni conto e in che giorno: bollette con addebito{% if fz.uscite %}, mutuo, affitto, abbonamenti e rate{% endif %}{% if fz.spese_carta %}, spese delle carte di credito{% endif %}. Così sai in anticipo se su un conto mancano i soldi e serve un giroconto. Gli avvisi arrivano 3 giorni prima, il giorno prima e il giorno stesso.</p>
+
+<nav class="schede" aria-label="Periodo">
+  {% for g, t in [(31, 'Prossimo mese'), (62, 'Prossimi 2 mesi'), (92, 'Prossimi 3 mesi')] %}<a class="{{ 'on' if periodo == g }}" href="/uscite?giorni={{ g }}">{{ t }}</a>{% endfor %}
+</nav>
+
+{% if riep %}
+<div class="riep-conti">
+  {% for r in riep %}
+  <div class="riep-conto">
+    <strong>{{ r.conto }}</strong>{% if r.scopo %}<span class="meta">{{ scopi[r.scopo] }}</span>{% endif %}
+    <span class="riep-tot">{{ eur(r.tot) }}</span>
+    <span class="meta">{{ r.n }} {{ 'uscita' if r.n == 1 else 'uscite' }}. Il giorno più pesante: <strong>{{ r.max.giorno.strftime('%d/%m') }}</strong>, {{ eur(r.max.tot) }}.</span>
+  </div>
+  {% endfor %}
+</div>
+
+<table class="tab addebiti">
+  <thead><tr><th>Giorno</th><th>Conto</th><th>Cosa esce</th><th>Totale del giorno</th></tr></thead>
+  <tbody>
+  {% for g in giorni_us %}
+    <tr>
+      <td><span class="st-{{ 'presto' if g.giorni <= 3 else 'ok' }}">{{ g.giorno.strftime('%d/%m/%Y') }}</span>
+        <span class="meta">{% if g.giorni == 0 %}oggi{% elif g.giorni == 1 %}domani{% else %}tra {{ g.giorni }} giorni{% endif %}</span></td>
+      <td>{{ g.conto }}</td>
+      <td>{% for b in g.voci %}<a href="{{ b.link }}">{{ b.title }}</a>{% if b.amount is not none %} ({{ eur(b.amount) }}){% endif %}{% if b.via %} <span class="meta">con {{ b.via }}</span>{% endif %}{% if not loop.last %}<br>{% endif %}{% endfor %}</td>
+      <td><strong>{{ eur(g.tot) }}</strong></td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+<p class="meta">In tutto nel periodo: <strong>{{ eur(tot_us) }}</strong>. «(stima)» vuol dire che la spesa della carta non è ancora stata scritta: Tabularium usa la media degli ultimi mesi.</p>
+{% else %}
+<p class="vuoto-msg">Nessuna uscita prevista nel periodo.{% if not conti_l %} Comincia aggiungendo i vostri conti e carte in <a href="/elenco/conti">Casa e famiglia → Conti e carte</a>.{% endif %}</p>
+{% endif %}
+
+{% if fz.uscite %}
+<h2 id="ripetono">Uscite che si ripetono</h2>
+<p class="meta">Mutuo, affitto, condominio, abbonamenti, finanziamenti: le uscite fisse che non arrivano come bolletta. Vanno avanti da sole: passato il giorno, la data si sposta alla volta dopo.</p>
+{% if ripetono %}
+<table class="tab">
+  <thead><tr><th>Cosa</th><th>Importo</th><th>Ogni</th><th>Prossima</th><th>Da</th>{% if puo_scrivere %}<th></th>{% endif %}</tr></thead>
+  <tbody>
+  {% for u in ripetono %}
+    <tr class="{{ 'spento' if not u.active }}">
+      <td><strong>{{ u.name }}</strong>{% if u.category %} <span class="meta">· {{ u.category }}</span>{% endif %}{% if u.documento %}<br><a class="meta" href="/doc/{{ u.doc_id }}">{{ u.documento }}</a>{% endif %}{% if u.end_date %}<br><span class="meta">fino al {{ u.end_date.strftime('%d/%m/%Y') }}</span>{% endif %}{% if not u.active %}<br><span class="meta">finita o sospesa</span>{% endif %}</td>
+      <td>{% if u.amount is not none %}{{ eur(u.amount) }}{% else %}—{% endif %}</td>
+      <td>{{ testo_mesi(u.months) }}</td>
+      <td>{{ u.next_date.strftime('%d/%m/%Y') }}</td>
+      <td>{{ u.conto or '—' }}{% if u.last4 %} <span class="meta">…{{ u.last4 }}</span>{% endif %}</td>
+      {% if puo_scrivere %}<td><div class="azioni"><a class="btn vuoto piccolo" href="/uscite?modifica={{ u.id }}#nuova-uscita">Modifica</a>
+        <form method="post" action="/uscite/ripetono/{{ u.id }}/elimina" onsubmit="return confirm('Eliminare questa uscita?');"><button class="btn pericolo piccolo" type="submit">Elimina</button></form></div></td>{% endif %}
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}<p class="vuoto-msg">Ancora nessuna uscita fissa.</p>{% endif %}
+
+{% if puo_scrivere %}
+<form method="post" action="/uscite/ripetono" class="riquadro" id="nuova-uscita" style="max-width:640px;margin-top:1rem" autocomplete="off">
+  <h3 style="margin-top:0">{{ 'Modifica «' ~ mod.name ~ '»' if mod else 'Aggiungi un\'uscita che si ripete' }}</h3>
+  {% if mod %}<input type="hidden" name="id" value="{{ mod.id }}">{% endif %}
+  {% if not mod %}
+  <p class="meta modelli-tasse">Tasse di ogni anno, con un clic:
+    {% for n, m, d in modelli_tasse %}<button type="button" class="btn vuoto piccolo" data-modello-nome="{{ n }}" data-modello-mesi="{{ m }}" data-modello-data="{{ d.strftime('%d/%m/%Y') if d else '' }}">{{ n }}</button> {% endfor %}
+    <br>Poi scrivi l'importo (e la data, se manca). Le date proposte sono quelle abituali: controllale ogni anno.</p>
+  {% endif %}
+  <div class="riga-campi">
+    <label class="campo">Cosa<input name="name" required maxlength="200" value="{{ mod.name if mod else '' }}" placeholder="Per esempio: Rata del mutuo"></label>
+    <label class="campo">Tipo<select name="category"><option value="">—</option>{% for t in tipi_us %}<option {{ 'selected' if mod and mod.category == t }}>{{ t }}</option>{% endfor %}</select></label>
+  </div>
+  <div class="riga-campi">
+    <label class="campo">Importo (€)<input name="amount" inputmode="decimal" value="{{ ('%.2f'|format(mod.amount)).replace('.', ',') if mod and mod.amount is not none else '' }}" placeholder="650,00"></label>
+    <label class="campo">Prossima volta<input name="next_date" value="{{ mod.next_date.strftime('%d/%m/%Y') if mod else '' }}" placeholder="01/02/2027 o tra 1 mese" required></label>
+  </div>
+  <div class="riga-campi">
+    <label class="campo">Ogni
+      {% set m_mod = mod.months if mod else 1 %}
+      <select name="months" class="sel-mesi">{% for m, testo in ogni.items() %}<option value="{{ m }}" {{ 'selected' if m_mod == m }}>{{ testo }}</option>{% endfor %}
+        <option value="-1" {{ 'selected' if m_mod not in ogni }}>ogni … mesi (scrivi tu)</option></select></label>
+    <label class="campo campo-mesi-n" {{ 'hidden' if m_mod in ogni }}>Ogni quanti mesi<input name="months_n" type="number" min="1" max="240" value="{{ m_mod if m_mod not in ogni else '' }}"></label>
+    <label class="campo">Fino al (facoltativo)<input name="end_date" value="{{ mod.end_date.strftime('%d/%m/%Y') if mod and mod.end_date else '' }}" placeholder="ultima rata"></label>
+  </div>
+  <label class="campo">Esce da
+    <select name="account_id"><option value="">—</option>{% for a in conti_l %}{% if a.active %}<option value="{{ a.id }}" {{ 'selected' if mod and mod.account_id == a.id }}>{{ a.name }}{% if a.last4 %} …{{ a.last4 }}{% endif %}</option>{% endif %}{% endfor %}</select>
+  </label>
+  {% if l_case %}<label class="campo">Casa (facoltativo)<select name="house_id"><option value="">—</option>{% for h in l_case %}<option value="{{ h.id }}" {{ 'selected' if mod and mod.house_id == h.id }}>{{ h.name }}</option>{% endfor %}</select></label>{% endif %}
+  <label class="campo">Documento collegato (contratto, piano di ammortamento…)
+    <select name="doc_id"><option value="">—</option>{% for d in documenti %}<option value="{{ d.id }}" {{ 'selected' if mod and mod.doc_id == d.id }}>{{ d.title }}</option>{% endfor %}</select>
+  </label>
+  {% if mod %}<label class="spunta"><input type="checkbox" name="active" {{ 'checked' if mod.active }}> Ancora attiva</label>{% endif %}
+  <label class="campo">Note<input name="notes" maxlength="500" value="{{ mod.notes if mod else '' }}"></label>
+  <button class="btn" type="submit">Salva</button>{% if mod %} <a href="/uscite#ripetono">Annulla</a>{% endif %}
+</form>
+{% endif %}
+{% endif %}
+
+{% if fz.spese_carta %}
+<h2 id="carte">Spese delle carte di credito</h2>
+<p class="meta">Le spese dal 1° alla fine del mese escono dal conto collegato il giorno di addebito del mese dopo. Scrivi il totale del mese (lo trovi nell'app della banca o nell'estratto conto). Se non lo scrivi, Tabularium usa la media degli ultimi mesi registrati e la segna come «stima».</p>
+{% if carte %}
+<form method="post" action="/uscite/carte" class="riquadro" style="max-width:820px">
+  {% for k in carte %}
+  <h3 style="margin-top:.4rem">{{ k.c.name }}{% if k.c.last4 %} <span class="meta">…{{ k.c.last4 }}</span>{% endif %}
+    <span class="meta">· esce da {{ k.c.collegato or 'conto non indicato' }}{% if k.c.charge_day %} il {{ k.c.charge_day }} del mese dopo{% else %} (giorno di addebito non indicato){% endif %}</span></h3>
+  <div class="mesi-carta">
+    {% for m in k.mesi %}
+    <label class="campo">{{ m.nome }}{% if not loop.first %}{% endif %}
+      <input name="spesa_{{ k.c.id }}_{{ m.m.strftime('%Y%m') }}" inputmode="decimal" {{ 'disabled' if not puo_scrivere }}
+             value="{{ ('%.2f'|format(m.importo)).replace('.', ',') if m.importo is not none else '' }}"
+             placeholder="{{ ('stima ' ~ ('%.0f'|format(k.media))) if k.media is not none else '0,00' }}">
+      <span class="meta">esce il {{ m.uscita.strftime('%d/%m') }}</span>
+    </label>
+    {% endfor %}
+  </div>
+  {% endfor %}
+  {% if puo_scrivere %}<button class="btn" type="submit">Salva le spese</button>{% endif %}
+</form>
+{% else %}
+<p class="vuoto-msg">Nessuna carta di credito. Aggiungila in <a href="/elenco/conti">Conti e carte</a> indicando il conto e il giorno di addebito.</p>
+{% endif %}
+{% endif %}
+{% endblock %}

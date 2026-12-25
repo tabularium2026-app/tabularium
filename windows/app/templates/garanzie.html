@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}Garanzie - Tabularium{% endblock %}
+{% block corpo %}
+<h1>Garanzie</h1>
+<p class="meta">Gli acquisti ancora in garanzia: elettrodomestici, telefoni, computer, mobili. Per aggiungerne una apri lo scontrino o la fattura e compila il riquadro «Garanzia» (c'è il pulsante per i 2 anni dall'acquisto). Tabularium avvisa un mese prima della fine e una settimana prima.</p>
+{% if righe %}
+<table class="tab">
+  <thead><tr><th>Cosa</th><th>Acquisto</th><th>Garanzia fino al</th><th>Scontrino</th></tr></thead>
+  <tbody>
+  {% for r in righe %}
+    <tr class="{{ 'spento' if r.giorni < 0 }}">
+      <td><a href="/doc/{{ r.id }}"><strong>{{ r.warranty_item or r.title }}</strong></a>{% if r.warranty_item %}<br><span class="meta">{{ r.title }}</span>{% endif %}</td>
+      <td>{{ r.doc_date.strftime('%d/%m/%Y') if r.doc_date else '—' }}{% if r.amount is not none %}<br><span class="meta">{{ ('%.2f'|format(r.amount)).replace('.', ',') }} €</span>{% endif %}</td>
+      <td>{{ r.warranty_until.strftime('%d/%m/%Y') }}<br>
+        <span class="st-{{ 'scaduto' if r.giorni < 0 else 'presto' if r.giorni <= 30 else 'ok' }}">{% if r.giorni < 0 %}finita{% elif r.giorni == 0 %}finisce oggi{% else %}ancora {{ r.giorni }} {{ 'giorno' if r.giorni == 1 else 'giorni' }}{% endif %}</span></td>
+      <td>{% if r.scontrino %}<a href="/doc/{{ r.warranty_doc }}">{{ r.scontrino }}</a>{% else %}<span class="meta">—</span>{% endif %}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p class="vuoto-msg">Nessuna garanzia segnata. Apri lo scontrino di un acquisto e compila il riquadro «Garanzia».</p>
+{% endif %}
+{% if not tutte and n_vecchie %}<p class="meta"><a href="/garanzie?tutte=1">Mostra anche le {{ n_vecchie }} finite da più di un anno</a></p>{% endif %}
+{% endblock %}

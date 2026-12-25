@@ -4,7 +4,7 @@
 
 Carte d'identità, polizze, contratti, bollette, certificati: di ogni documento si tiene una sola copia, che si ritrova in pochi secondi dal computer o dal telefono, collegati al wifi di casa. Tabularium ricorda le scadenze e avvisa sul telefono prima che un documento scada.
 
-> **Versione 3.4.5** · Windows e Linux · software libero, licenza [AGPL-3.0](LICENSE.txt) · di ByMe
+> **Versione 3.7** · Windows e Linux · software libero, licenza [AGPL-3.0](LICENSE.txt) · di ByMe
 
 *English: Tabularium is a self-hosted home document archive (Windows and Linux) with phone scanning, OCR and expiry reminders. The interface is currently in Italian; English is planned for a future version.*
 
@@ -27,7 +27,10 @@ Carte d'identità, polizze, contratti, bollette, certificati: di ogni documento 
 - **Stato del sistema**: spazio, backup e, su Linux, disco dei dati e aggiornamenti, con avviso sul telefono se qualcosa non va.
 - **Documenti in arrivo**: una cartella (anche di rete, per lo scanner) e più caselle e-mail da cui i documenti entrano da soli; se il fornitore manda solo l'avviso senza PDF, Tabularium ricorda di scaricare la bolletta.
 - **Bollette**: fornitore, codice cliente, importo e data letti dal documento; la prima bolletta di ogni fornitore si verifica una volta, poi Tabularium impara; avvisi, «Pagata» e controllo dei doppioni.
-- **Pannello «Funzioni»**: si parte semplici e si accende il resto quando serve.
+- **Pannello «Funzioni» a livelli** (Essenziale, Con le bollette, Completo): si parte semplici e si accende il resto quando serve.
+- **Uscite per conto**: bollette con addebito, mutuo, abbonamenti, carte di credito e bancomat, giorno per giorno e conto per conto.
+- **Manutenzioni della casa** con storico degli interventi; rate e disdetta delle polizze.
+- **Garanzie, «Cosa serve per…», Cartella 730 e Scheda emergenza**: le pratiche di casa a portata di mano.
 - **Unisci** fronte e retro in un solo PDF, con le foto raddrizzate.
 - **Copie di sicurezza** automatiche ogni giorno.
 
@@ -37,9 +40,9 @@ Tutto resta in casa, su un computer che fa da server. Non serve nessun account o
 
 | | Windows | Linux |
 |---|---|---|
-| Dove gira | un PC Windows 10/11 di casa | Ubuntu Server, consigliato in una **macchina virtuale** |
+| Dove gira | un PC Windows 10/11 di casa | server Ubuntu/Debian (anche in **macchina virtuale**) oppure notebook/PC con Linux derivato da Debian/Ubuntu o Arch |
 | Installazione | doppio clic su `INSTALLA.BAT` | `./installa.sh` (Docker) |
-| Adatta a | chi vuole la cosa più semplice | chi ha già un server, un mini PC o usa VMware/VirtualBox |
+| Adatta a | chi vuole la cosa più semplice | chi ha già un server, un mini PC, usa VMware/VirtualBox o ha Linux sul notebook |
 
 Le due versioni hanno **lo stesso programma** e lo stesso numero di versione.
 
@@ -51,7 +54,8 @@ Le due versioni hanno **lo stesso programma** e lo stesso numero di versione.
 - internet durante l'installazione; PC sempre acceso, senza sospensione
 
 **Linux**
-- Ubuntu Server LTS (24.04 o successiva), su un PC o in una macchina virtuale
+- server: Ubuntu Server LTS (24.04 o successiva) o Debian 12+, su un PC o in una macchina virtuale
+- notebook/PC con desktop: Ubuntu 22.04+, Linux Mint 21+, Debian 12+, EndeavourOS, Manjaro o Arch
 - per la VM: virtualizzazione attiva nel BIOS, 2 CPU, 4 GB di RAM, 20 GB di disco, **rete in modalità bridge**
 - internet durante l'installazione; PC host sempre acceso
 
@@ -61,15 +65,14 @@ In entrambi i casi i telefoni devono essere collegati allo stesso wifi.
 
 Scarica dalla pagina **Releases** lo zip della tua piattaforma e il manuale PDF.
 
-**Windows** — estrai `Tabularium-3.4.5-Windows.zip`, fai doppio clic su `INSTALLA.BAT` e rispondi Sì. Il programma non è firmato: se compare l'avviso blu SmartScreen, premi *Ulteriori informazioni* › *Esegui comunque*. Dopo 10-15 minuti scegli la password dell'amministratore. Consigliato: `IMPOSTA-IP.BAT` per l'indirizzo fisso.
+**Windows** — estrai `Tabularium-3.7-Windows.zip`, fai doppio clic su `INSTALLA.BAT` e rispondi Sì. Il programma non è firmato: se compare l'avviso blu SmartScreen, premi *Ulteriori informazioni* › *Esegui comunque*. Dopo 10-15 minuti scegli la password dell'amministratore. Consigliato: `IMPOSTA-IP.BAT` per l'indirizzo fisso.
 
-**Linux** — nella VM o nel server:
+**Linux** — nella VM, nel server o sul notebook:
 
 ```bash
-sudo apt install -y unzip
-unzip Tabularium-3.4.5-Linux.zip && cd tabularium
-./installa.sh                 # installa Docker e avvia Tabularium
-sudo bash imposta-ip.sh       # consigliato: indirizzo fisso
+unzip Tabularium-3.7-Linux.zip && cd tabularium
+./installa.sh                 # riconosce il sistema, chiede «server o notebook?», installa Docker e avvia
+sudo bash imposta-ip.sh       # solo server: indirizzo fisso (sul notebook riservalo dal router)
 ```
 
 Le istruzioni complete (anche per creare la macchina virtuale) sono nel **manuale PDF** di ogni versione.

@@ -7,6 +7,12 @@ if [ "$(id -u)" -ne 0 ]; then exec sudo bash "$SCRIPT" "$@"; fi
 cd "$(dirname "$SCRIPT")"
 UTENTE="${SUDO_USER:-root}"
 DATI=/dati
+MODO=server
+# v3.7: sui notebook i dati sono nella home dell'utente
+HU="$(getent passwd "$UTENTE" | cut -d: -f6)"
+if [ ! -f "$DATI/db/PG_VERSION" ] && [ -n "$HU" ] && [ -f "$HU/Tabularium-dati/db/PG_VERSION" ]; then
+  DATI="$HU/Tabularium-dati"; MODO=notebook
+fi
 
 [ -f docker-compose.yml ] || { echo "ERRORE: lancia questo file dalla cartella tabularium."; exit 1; }
 if [ -f .env ]; then echo "Il file .env esiste gia': non faccio nulla."; exit 1; fi
@@ -17,13 +23,14 @@ echo "==> Trovati database e documenti in $DATI: non verranno toccati."
 PASS="$(openssl rand -base64 12 | tr -d '/+=' | cut -c1-12)"
 DBP="$(openssl rand -hex 24)"
 cat > .env <<ENV
+TAB_MODO=$MODO
 DATI_PATH=$DATI
 SERVER_NAME=tabularium.lan
 TAB_USER=admin
 TAB_PASSWORD=$PASS
 TAB_SECRET=$(openssl rand -hex 32)
 DB_PASSWORD=$DBP
-PUBLIC_URL=http://$(hostname -I | awk '{print $1}')
+PUBLIC_URL=http://$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for (i=1;i<=NF;i++) if ($i=="src") {print $(i+1); exit}}')
 ENV
 chmod 600 .env
 chown "$UTENTE":"$UTENTE" .env

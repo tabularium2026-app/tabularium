@@ -16,6 +16,12 @@ mkdir -p "$CARTELLA"
 chown "$UTENTE" "$CARTELLA"
 chmod 775 "$CARTELLA"
 
+if ! command -v apt-get >/dev/null; then
+  echo "Questo script sa installare Samba solo su Debian/Ubuntu. Su questo sistema la cartella è:"
+  echo "  $CARTELLA"
+  echo "e puoi condividerla con lo strumento del tuo desktop (tasto destro sulla cartella → Condivisione)."
+  exit 1
+fi
 echo "==> Installo Samba (condivisione file di Windows)..."
 apt-get update -y >/dev/null
 apt-get install -y samba >/dev/null

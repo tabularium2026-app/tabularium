@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+{% block title %}Scheda emergenza - Tabularium{% endblock %}
+{% block corpo %}
+<div class="no-stampa">
+<p class="briciole">Casa e famiglia</p>
+{% if schede|length > 1 %}<nav class="schede" aria-label="Casa e famiglia">{% for k, t in schede %}<a class="{{ 'on' if k == tipo }}" href="{{ '/emergenza' if k == 'emergenza' else '/elenco/' ~ k }}">{{ t }}</a>{% endfor %}</nav>{% endif %}
+</div>
+<h1>Scheda emergenza</h1>
+<p class="meta no-stampa">Le informazioni utili se succede qualcosa: da stampare e tenere vicino al telefono, o da aprire dal telefono. Contiene solo quello che scrivi tu, resta in Tabularium e non viene inviato a nessuno. In emergenza chiama il <strong>112</strong>.</p>
+<p class="no-stampa"><button class="btn vuoto piccolo" type="button" onclick="window.print()">Stampa la scheda</button></p>
+
+{% if not persone %}
+<p class="vuoto-msg">Prima aggiungi le persone di casa in <a href="/elenco/persone">Persone</a>.</p>
+{% endif %}
+
+<div class="schede-em">
+{% for p in persone %}
+  <section class="scheda-em">
+    <h2>{{ p.name }}</h2>
+    <dl>
+      {% if p.em_birth %}<dt>Nato/a il</dt><dd>{{ p.em_birth.strftime('%d/%m/%Y') }}</dd>{% endif %}
+      {% if p.em_blood %}<dt>Gruppo sanguigno</dt><dd><strong>{{ p.em_blood }}</strong></dd>{% endif %}
+      {% if p.em_allergies %}<dt>Allergie</dt><dd><strong>{{ p.em_allergies }}</strong></dd>{% endif %}
+      {% if p.em_meds %}<dt>Farmaci che prende</dt><dd>{{ p.em_meds }}</dd>{% endif %}
+      {% if p.medico %}<dt>Medico</dt><dd>{{ p.medico }}{% if p.medico_tel %} · <a href="tel:{{ p.medico_tel|replace(' ', '') }}">{{ p.medico_tel }}</a>{% endif %}</dd>{% endif %}
+      {% if p.em_contacts %}<dt>Chi chiamare</dt><dd class="a-capo">{{ p.em_contacts }}</dd>{% endif %}
+      {% if p.em_notes %}<dt>Note</dt><dd class="a-capo">{{ p.em_notes }}</dd>{% endif %}
+      {% if docs[p.id] %}<dt>Documenti</dt><dd>{% for d in docs[p.id] %}<a href="/doc/{{ d.id }}">{{ d.title }}</a>{{ ', ' if not loop.last }}{% endfor %}</dd>{% endif %}
+    </dl>
+    {% if not (p.em_blood or p.em_allergies or p.em_meds or p.medico or p.em_contacts or p.em_notes) %}<p class="meta">Scheda ancora vuota.</p>{% endif %}
+    {% if puo_scrivere %}<p class="no-stampa"><a class="btn vuoto piccolo" href="/emergenza?modifica={{ p.id }}#modulo-em">Compila / modifica</a></p>{% endif %}
+  </section>
+{% endfor %}
+</div>
+
+{% if mod and puo_scrivere %}
+<form method="post" action="/emergenza/salva" class="riquadro no-stampa" id="modulo-em" style="max-width:640px;margin-top:1rem" autocomplete="off">
+  <h3 style="margin-top:0">Scheda di {{ mod.name }}</h3>
+  <input type="hidden" name="id" value="{{ mod.id }}">
+  <div class="riga-campi">
+    <label class="campo">Data di nascita<input name="em_birth" value="{{ mod.em_birth.strftime('%d/%m/%Y') if mod.em_birth else '' }}" placeholder="gg/mm/aaaa"></label>
+    <label class="campo">Gruppo sanguigno<input name="em_blood" maxlength="20" value="{{ mod.em_blood }}" placeholder="Per esempio: 0 Rh+"></label>
+  </div>
+  <label class="campo">Allergie<input name="em_allergies" maxlength="1000" value="{{ mod.em_allergies }}" placeholder="Farmaci, alimenti, punture d'insetto…"></label>
+  <label class="campo">Farmaci che prende<input name="em_meds" maxlength="1000" value="{{ mod.em_meds }}"></label>
+  {% if rubrica %}<label class="campo">Medico (dalla rubrica)<select name="em_doctor"><option value="">—</option>{% for r in rubrica %}<option value="{{ r.id }}" {{ 'selected' if mod.em_doctor == r.id }}>{{ r.name }}{% if r.category %} ({{ r.category }}){% endif %}</option>{% endfor %}</select></label>
+  {% else %}<p class="meta">Accendendo la «Rubrica fornitori» puoi scegliere qui il medico con il suo numero.</p>{% endif %}
+  <label class="campo">Chi chiamare (nome e telefono, uno per riga)<textarea name="em_contacts" rows="3" maxlength="1000">{{ mod.em_contacts }}</textarea></label>
+  <label class="campo">Altre note<textarea name="em_notes" rows="3" maxlength="1000" placeholder="Per esempio: porta gli occhiali, ha un pacemaker, dove sono le chiavi di riserva">{{ mod.em_notes }}</textarea></label>
+  <button class="btn" type="submit">Salva</button> <a href="/emergenza">Annulla</a>
+</form>
+{% endif %}
+{% endblock %}

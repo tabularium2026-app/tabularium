@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% block title %}Cartella 730 {{ anno }} - Tabularium{% endblock %}
+{% macro eur(v) %}{{ ('%.2f'|format(v or 0)).replace('.', ',') }} €{% endmacro %}
+{% block corpo %}
+<h1>Cartella 730 — spese del {{ anno }}</h1>
+<p class="meta">I documenti da portare al CAF o al commercialista per la dichiarazione dei redditi. Si aggiungono dalla scheda di ogni documento (riquadro «Cartella 730») o dalle proposte qui sotto. Cosa si può detrarre lo decide la legge di ogni anno: in caso di dubbio chiedi al CAF.</p>
+<nav class="schede" aria-label="Anno">{% for a in anni %}<a class="{{ 'on' if a == anno }}" href="/730?anno={{ a }}">{{ a }}</a>{% endfor %}</nav>
+
+{% if gruppi %}
+<form method="post" class="riquadro" style="max-width:900px">
+  {% for k, t in tipi.items() %}{% if k in gruppi %}
+  <h3 style="margin:.6rem 0 .3rem">{{ t }} <span class="meta">· {{ gruppi[k].voci|length }} {{ 'documento' if gruppi[k].voci|length == 1 else 'documenti' }}, {{ eur(gruppi[k].tot) }}</span></h3>
+  <table class="tab">
+    <tbody>
+    {% for d in gruppi[k].voci %}
+      <tr><td style="width:2rem"><input type="checkbox" name="ids" value="{{ d.id }}" checked aria-label="Scegli {{ d.title }}"></td>
+        <td><a href="/doc/{{ d.id }}">{{ d.title }}</a>{% if d.famiglia %} <span class="meta">· {{ d.famiglia }}</span>{% endif %}</td>
+        <td>{{ d.doc_date.strftime('%d/%m/%Y') if d.doc_date else '—' }}</td>
+        <td>{% if d.tax_amount is not none %}{{ eur(d.tax_amount) }}{% elif d.amount is not none %}{{ eur(d.amount) }}{% else %}—{% endif %}</td>
+        {% if puo_scrivere %}<td><button class="btn vuoto piccolo" type="submit" formaction="/730/togli/{{ d.id }}?anno={{ anno }}">Togli</button></td>{% endif %}
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}{% endfor %}
+  <p><strong>In tutto: {{ n }} {{ 'documento' if n == 1 else 'documenti' }}, {{ eur(totale) }}</strong></p>
+  <div class="azioni">
+    <button class="btn" type="submit" formaction="/esporta/zip">Scarica tutto in un file ZIP</button>
+    <button class="btn vuoto" type="submit" formaction="/esporta/pdf" formtarget="_blank">Stampa (un solo PDF)</button>
+    {% if fz.posta %}<button class="btn vuoto" type="submit" formaction="/invia">Invia per e-mail al CAF</button>{% endif %}
+  </div>
+</form>
+{% else %}
+<p class="vuoto-msg">La cartella del {{ anno }} è vuota.</p>
+{% endif %}
+
+{% if proposte and puo_scrivere %}
+<h2>Potrebbero servire</h2>
+<p class="meta">Documenti del {{ anno }} che sembrano spese da detrarre (scontrini della farmacia, visite, scuola, mutuo…). Controlla, spunta quelli giusti e premi «Metti nella cartella».</p>
+<form method="post" action="/730/aggiungi" class="riquadro" style="max-width:900px">
+  <input type="hidden" name="anno" value="{{ anno }}">
+  <table class="tab">
+    <thead><tr><th></th><th>Documento</th><th>Data</th><th>Tipo</th><th>Importo (€)</th></tr></thead>
+    <tbody>
+    {% for d in proposte %}
+      <tr><td><input type="checkbox" name="ids" value="{{ d.id }}" aria-label="Scegli {{ d.title }}"></td>
+        <td><a href="/doc/{{ d.id }}">{{ d.title }}</a></td>
+        <td>{{ d.doc_date.strftime('%d/%m/%Y') if d.doc_date else '—' }}</td>
+        <td><select name="tipo_{{ d.id }}">{% for k, t in tipi.items() %}<option value="{{ k }}" {{ 'selected' if d.tipo == k }}>{{ t }}</option>{% endfor %}</select></td>
+        <td><input name="importo_{{ d.id }}" inputmode="decimal" style="max-width:7rem" value="{{ ('%.2f'|format(d.amount)).replace('.', ',') if d.amount is not none else '' }}"></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  <button class="btn" type="submit">Metti nella cartella {{ anno }}</button>
+</form>
+{% endif %}
+{% endblock %}

@@ -42,7 +42,22 @@
         </div>
         <datalist id="date-{{ d.id }}">{% for x in d.date_testo %}<option value="{{ x }}">{% endfor %}</datalist>
         <datalist id="soldi-{{ d.id }}">{% for x in d.soldi_testo %}<option value="{{ x }}">{% endfor %}</datalist>
-        <label class="spunta"><input type="checkbox" name="autopay" {{ 'checked' if d.autopay }}> Addebito automatico sul conto</label>
+        {% if fz.case or fz.persone or fz.conti %}
+        <div class="collegamenti">
+          {% if fz.case %}<label class="campo">Casa
+            <select name="house_id"><option value="">— non indicata —</option>{% for h in l_case %}<option value="{{ h.id }}" {{ 'selected' if d.house_id == h.id }}>{{ h.name }}</option>{% endfor %}</select></label>{% endif %}
+          {% if fz.persone %}<label class="campo">Intestata a
+            <select name="person_id"><option value="">— non indicato —</option>{% for p in l_persone %}<option value="{{ p.id }}" {{ 'selected' if d.person_id == p.id }}>{{ p.name }}</option>{% endfor %}</select></label>{% endif %}
+          {% if fz.conti %}<label class="campo">Si paga con
+            <select name="account_id">
+              <option value="">— non indicato —</option>
+              <option value="mano" {{ 'selected' if not d.account_id and not d.autopay }}>A mano (bollettino, PagoPA, bonifico)</option>
+              {% for a in l_conti %}{% if a.active or d.account_id == a.id %}<option value="{{ a.id }}" {{ 'selected' if d.account_id == a.id }}>{{ a.name }}{% if a.last4 %} …{{ a.last4 }}{% endif %}</option>{% endif %}{% endfor %}
+            </select></label>{% endif %}
+        </div>
+        <p class="meta">Casa, intestatario e pagamento vengono ricordati per questo fornitore e codice cliente: le prossime bollette li avranno già.</p>
+        {% endif %}
+        {% if not fz.conti %}<label class="spunta"><input type="checkbox" name="autopay" {{ 'checked' if d.autopay }}> Addebito automatico sul conto</label>{% endif %}
         <p class="meta">Nei campi data e importo il browser suggerisce i valori trovati nel documento.
           Oppure apri qui sotto il testo della bolletta, seleziona il valore e scegli a quale dato corrisponde.</p>
         <div class="azioni">

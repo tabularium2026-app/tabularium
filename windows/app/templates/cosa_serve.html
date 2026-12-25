@@ -1,0 +1,64 @@
+{% extends "base.html" %}
+{% block title %}Cosa serve per… - Tabularium{% endblock %}
+{% block corpo %}
+<h1>Cosa serve per…</h1>
+<p class="meta">Scegli una pratica: Tabularium cerca nell'archivio i documenti che servono e ti dice cosa hai già, cosa è scaduto e cosa manca. Le liste sono esempi da adattare: le richieste degli uffici cambiano, controlla sempre sul loro sito.</p>
+
+<div class="liste-cs">
+  {% for l in liste %}<a class="btn {{ '' if lista and lista.id == l.id else 'vuoto' }} piccolo" href="/cosa-serve?lista={{ l.id }}">{{ l.name }}</a> {% endfor %}
+  {% if puo_scrivere %}<a class="btn vuoto piccolo" href="/cosa-serve?modifica=-1#modulo-cs">+ Nuova lista</a>{% endif %}
+</div>
+
+{% if lista %}
+<section class="riquadro" style="max-width:900px;margin-top:1rem">
+  <h2 style="margin-top:0">{{ lista.name }} <span class="meta">· pronti {{ pronti }} su {{ voci|length }}</span></h2>
+  {% if lista.notes %}<p class="meta">{{ lista.notes }}</p>{% endif %}
+  <ul class="cs-voci">
+  {% for v in voci %}
+    <li id="v{{ v.id }}" class="cs-{{ v.stato }}">
+      <span class="cs-segno" aria-hidden="true">{{ '✓' if v.stato in ('ok', 'fatto') else '!' if v.stato == 'scaduto' else '○' }}</span>
+      <div>
+        <strong>{{ v.label }}</strong>
+        {% if v.doc_titolo %}<br><a href="/doc/{{ v.doc_id }}">{{ v.doc_titolo }}</a>{% if v.stato == 'scaduto' %} <span class="st-scaduto">scaduto il {{ v.doc_exp.strftime('%d/%m/%Y') }}</span>{% endif %}
+        {% elif v.stato == 'fatto' %}<br><span class="meta">segnato come pronto</span>
+        {% elif v.trovati %}<br>{% for t in v.trovati %}<a href="/doc/{{ t.id }}">{{ t.title }}</a>{% if t.expiry and not t.expiry_off %} <span class="st-{{ 'scaduto' if t.giorni < 0 else 'ok' }}">{{ 'scaduto' if t.giorni < 0 else 'valido fino al' }} {{ t.expiry.strftime('%d/%m/%Y') }}</span>{% endif %}{{ '; ' if not loop.last }}{% endfor %}
+        {% else %}<br><span class="st-scaduto">non trovato nell'archivio</span>{% endif %}
+        {% if puo_scrivere %}
+        {% if v.doc_id or v.done %}
+        <form method="post" action="/cosa-serve/voce/{{ v.id }}" class="cs-azioni"><button class="link-btn" name="azione" value="azzera">rimetti da cercare</button></form>
+        {% else %}
+        <details class="cs-cambia" {{ 'open' if v.stato == 'manca' }}>
+          <summary>{{ 'ce l\'hai già o è un altro documento?' if v.stato == 'manca' else 'non è quello giusto?' }}</summary>
+          <form method="post" action="/cosa-serve/voce/{{ v.id }}" class="cs-azioni">
+            <select name="doc_id" aria-label="Documento giusto"><option value="">È questo documento…</option>{% for t in v.trovati %}<option value="{{ t.id }}">{{ t.title }}</option>{% endfor %}{% for d in recenti %}<option value="{{ d.id }}">{{ d.title }}</option>{% endfor %}</select>
+            <button class="btn vuoto piccolo" name="azione" value="collega">Collega</button>
+            <button class="btn vuoto piccolo" name="azione" value="fatto" title="Per cose che non sono nell'archivio (es. fototessere)">Ce l'ho</button>
+          </form>
+        </details>
+        {% endif %}
+        {% endif %}
+      </div>
+    </li>
+  {% endfor %}
+  </ul>
+  {% if puo_scrivere %}<p><a class="btn vuoto piccolo" href="/cosa-serve?lista={{ lista.id }}&modifica={{ lista.id }}#modulo-cs">Modifica la lista</a>
+    <form method="post" action="/cosa-serve/{{ lista.id }}/elimina" style="display:inline" onsubmit="return confirm('Eliminare la lista «{{ lista.name }}»? I documenti non si toccano.');"><button class="btn pericolo piccolo" type="submit">Elimina la lista</button></form></p>{% endif %}
+</section>
+{% elif liste %}
+<p class="meta" style="margin-top:1rem">Scegli una delle liste qui sopra.</p>
+{% endif %}
+
+{% if puo_scrivere and modifica %}
+{% set ed = lista if lista and modifica == lista.id else none %}
+<form method="post" action="/cosa-serve/salva" class="riquadro" id="modulo-cs" style="max-width:700px;margin-top:1rem" autocomplete="off">
+  <h3 style="margin-top:0">{{ 'Modifica «' ~ ed.name ~ '»' if ed else 'Nuova lista' }}</h3>
+  {% if ed %}<input type="hidden" name="id" value="{{ ed.id }}">{% endif %}
+  <label class="campo">Nome della pratica<input name="name" required maxlength="200" value="{{ ed.name if ed else '' }}" placeholder="Per esempio: Rinnovo patente"></label>
+  <label class="campo">Note<input name="notes" maxlength="500" value="{{ ed.notes if ed else '' }}" placeholder="Per esempio: si prenota sul sito della Motorizzazione"></label>
+  <label class="campo">Cosa serve: una voce per riga. Dopo la barra «|» le parole con cui cercarla nell'archivio, separate da virgole
+    <textarea name="voci" rows="8" placeholder="Patente vecchia | patente&#10;Certificato medico | certificato medico, visita patente&#10;Fototessera | fototessera">{% if ed %}{% for v in voci %}{{ v.label }} | {{ v.keywords }}
+{% endfor %}{% endif %}</textarea></label>
+  <button class="btn" type="submit">Salva la lista</button> <a href="/cosa-serve{{ '?lista=' ~ ed.id if ed else '' }}">Annulla</a>
+</form>
+{% endif %}
+{% endblock %}

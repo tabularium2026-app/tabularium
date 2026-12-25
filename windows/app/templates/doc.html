@@ -11,7 +11,8 @@
   {% if p.applicata %}
   <p><strong>Classificato da Tabularium.</strong>
     {% if p.family %}Famiglia «{{ p.family }}»{% endif %}{% if p.family and p.tags %}, {% endif %}{% if p.tags %}etichette {{ p.tags|join(', ') }}{% endif %}{% if p.title %}, titolo «{{ p.title }}»{% endif %}.
-    {% if p.simile %}<span class="meta">È simile a <a href="/doc/{{ p.simile.id }}">{{ p.simile.title }}</a>.</span>{% endif %}</p>
+    {% if p.simile %}<span class="meta">È simile a <a href="/doc/{{ p.simile.id }}">{{ p.simile.title }}</a>.</span>{% endif %}
+    {% if p.perche %}<span class="meta">Famiglia: {{ p.perche }}.</span>{% endif %}</p>
   <form method="post" action="/doc/{{ doc.id }}/proposta" class="azioni">
     <button class="btn piccolo" name="azione" value="ok" type="submit">Va bene</button>
     <button class="btn vuoto piccolo" name="azione" value="togli" type="submit">Togli la classificazione</button>
@@ -19,7 +20,8 @@
   {% else %}
   <p><strong>Proposta di Tabularium:</strong>
     {% if p.family %}famiglia «{{ p.family }}»{% endif %}{% if p.family and p.tags %}, {% endif %}{% if p.tags %}etichette {{ p.tags|join(', ') }}{% endif %}{% if p.title %}, titolo «{{ p.title }}»{% endif %}.
-    {% if p.simile %}<span class="meta">Il documento è simile a <a href="/doc/{{ p.simile.id }}">{{ p.simile.title }}</a>.</span>{% endif %}</p>
+    {% if p.simile %}<span class="meta">Il documento è simile a <a href="/doc/{{ p.simile.id }}">{{ p.simile.title }}</a>.</span>{% endif %}
+    {% if p.perche %}<span class="meta">Famiglia: {{ p.perche }}.</span>{% endif %}</p>
   <form method="post" action="/doc/{{ doc.id }}/proposta" class="azioni">
     <button class="btn piccolo" name="azione" value="accetta" type="submit">Va bene</button>
     <button class="btn vuoto piccolo" name="azione" value="no" type="submit">No, grazie</button>
@@ -225,8 +227,31 @@
         {% if doc.pay_auto and (doc.amount is not none or doc.pay_due) %}
           <p class="avviso-auto">Importo e data letti automaticamente dal documento: controlla e premi «Salva modifiche».</p>
         {% endif %}
+        {% if l_case or l_persone or fz.conti %}
+        <div class="collegamenti">
+          {% if fz.case %}<label class="campo">Casa
+            <select name="house_id"><option value="">— non indicata —</option>{% for h in l_case %}<option value="{{ h.id }}" {{ 'selected' if doc.house_id == h.id }}>{{ h.name }}</option>{% endfor %}</select></label>{% endif %}
+          {% if fz.persone %}<label class="campo">Intestata a
+            <select name="person_id"><option value="">— non indicato —</option>{% for p in l_persone %}<option value="{{ p.id }}" {{ 'selected' if doc.person_id == p.id }}>{{ p.name }}</option>{% endfor %}</select></label>{% endif %}
+          {% if fz.conti %}<label class="campo">Si paga con
+            <select name="account_id">
+              <option value="">— non indicato —</option>
+              <option value="mano" {{ 'selected' if not doc.account_id and not doc.autopay }}>A mano (bollettino, PagoPA, bonifico)</option>
+              {% for a in l_conti %}{% if a.active or doc.account_id == a.id %}<option value="{{ a.id }}" {{ 'selected' if doc.account_id == a.id }}>{{ a.name }}{% if a.last4 %} …{{ a.last4 }}{% endif %}</option>{% endif %}{% endfor %}
+            </select></label>{% endif %}
+        </div>
+        {% if fz.conti and not l_conti %}<p class="meta">Per scegliere con che cosa si paga, aggiungi prima i vostri conti e carte in <a href="/elenco/conti">Conti e carte</a>.</p>{% endif %}
+        {% endif %}
+        {% if uscita %}<p class="avviso-auto uscita">I soldi escono il <strong>{{ uscita.data.strftime('%d/%m/%Y') }}</strong>{% if uscita.conto %} da <strong>{{ uscita.conto }}</strong>{% endif %}{% if uscita.via %} (addebito della carta {{ uscita.via }}){% endif %}: Tabularium avvisa 3 giorni prima.</p>{% endif %}
         <label class="spunta"><input type="checkbox" name="paid" {{ 'checked' if doc.paid }}> Pagata</label>
-        <label class="spunta"><input type="checkbox" name="autopay" {{ 'checked' if doc.autopay }}> Addebito automatico sul conto (non serve il promemoria)</label>
+        {% if not fz.conti %}<label class="spunta"><input type="checkbox" name="autopay" {{ 'checked' if doc.autopay }}> Addebito automatico sul conto (avvisa 3 giorni prima del prelievo)</label>{% endif %}
+        {% if fz.rubrica and doc.supplier %}
+          <p class="meta rubrica-box">{% if contatto %}<strong>{{ contatto.name }}</strong>{% if contatto.category %} · {{ contatto.category }}{% endif %}<br>
+            {% if contatto.phone %}<a href="tel:{{ contatto.phone|replace(' ', '') }}">📞 {{ contatto.phone }}</a>{% endif %}
+            {% if contatto.email %}<a href="mailto:{{ contatto.email }}">✉ {{ contatto.email }}</a>{% endif %}
+            {% if contatto.website %}<a href="{{ contatto.website if '://' in contatto.website else 'https://' ~ contatto.website }}" target="_blank" rel="noopener">🌐 Sito</a>{% endif %}
+          {% elif puo_scrivere %}<a href="/elenco/rubrica?nuovo={{ doc.supplier|urlencode }}#modulo">Aggiungi «{{ doc.supplier }}» alla rubrica</a>{% endif %}</p>
+        {% endif %}
       </fieldset>
       {% endif %}
       {% if doc.extra and (doc.extra.targa or doc.extra.polizza) %}
@@ -244,11 +269,48 @@
           prossima rata il <strong>{{ doc.extra.rata[8:10] }}/{{ doc.extra.rata[5:7] }}/{{ doc.extra.rata[:4] }}</strong>{% if doc.extra.rata_importo %}
           ({{ ('%.2f'|format(doc.extra.rata_importo)).replace('.', ',') }} €){% endif %}.
           La data di scadenza qui sopra è quella del contratto (il rinnovo).</p>
-        {% if fz.ricorrenti and puo_scrivere %}
+        {% if fz.uscite and puo_scrivere %}
+          {% if rate_out %}<p><a href="/uscite#ripetono">Le rate sono tra le uscite</a>{% if rate_out.account_id %}{% for a in l_conti %}{% if a.id == rate_out.account_id %}: escono da {{ a.name }}{% endif %}{% endfor %}{% endif %}.</p>
+          {% else %}
+          <div class="riga-campi">
+            {% if l_conti %}<label class="campo">Le rate escono da
+              <select name="account_id" form="f-rate"><option value="">—</option>{% for a in l_conti %}{% if a.active %}<option value="{{ a.id }}" {{ 'selected' if doc.account_id == a.id }}>{{ a.name }}{% if a.last4 %} …{{ a.last4 }}{% endif %}</option>{% endif %}{% endfor %}</select></label>{% endif %}
+            <button class="btn piccolo" type="submit" form="f-rate" title="Le rate diventano un'uscita che si ripete, con il conto da cui escono">Metti le rate tra le uscite</button>
+          </div>
+          {% endif %}
+        {% elif fz.ricorrenti and puo_scrivere %}
           {% if doc.extra.rate_rec %}<p><a href="/scadenze#ricorrenti">Promemoria delle rate già creato</a></p>
           {% else %}<button class="btn piccolo" type="submit" form="f-rate" title="Crea una scadenza che si ripete, con avviso un mese prima di ogni rata">Crea il promemoria delle rate</button>{% endif %}
         {% endif %}
       </div>
+      {% endif %}
+      {% if doc.expiry and (doc.notice_days or (doc.extra and (doc.extra.polizza or doc.extra.fraz or doc.extra.targa))) and not doc.extra.certificato %}
+      <div class="riquadro-mini disdetta-box">
+        <label class="campo">Preavviso di disdetta
+          <select name="notice_days" {{ 'disabled' if not puo_scrivere }}>
+            <option value="">nessuno / non serve</option>
+            {% for g, t in [(15, '15 giorni'), (30, '30 giorni'), (60, '60 giorni'), (90, '3 mesi'), (180, '6 mesi')] %}<option value="{{ g }}" {{ 'selected' if doc.notice_days == g }}>{{ t }} prima della scadenza</option>{% endfor %}
+            {% if doc.notice_days and doc.notice_days not in (15, 30, 60, 90, 180) %}<option value="{{ doc.notice_days }}" selected>{{ doc.notice_days }} giorni prima della scadenza</option>{% endif %}
+          </select>
+        </label>
+        {% if disdetta %}<p class="meta">Per disdire senza rinnovo: entro il <strong>{{ disdetta.strftime('%d/%m/%Y') }}</strong>. Tabularium avvisa 15 giorni prima e 3 giorni prima di questa data.</p>{% endif %}
+      </div>
+      {% endif %}
+      {% if gar %}
+      <details class="riquadro-mini garanzia-box" {{ 'open' if doc.warranty_until }}>
+        <summary><strong>Garanzia</strong>{% if doc.warranty_until %} fino al {{ doc.warranty_until.strftime('%d/%m/%Y') }}{% if doc.warranty_until < oggi %} <span class="st-scaduto">(finita)</span>{% endif %}{% else %} <span class="meta">— è uno scontrino o una fattura di un acquisto?</span>{% endif %}</summary>
+        <div class="riga-campi">
+          <label class="campo">Valida fino al<input name="warranty_until" {{ 'disabled' if not puo_scrivere }} value="{{ doc.warranty_until.strftime('%d/%m/%Y') if doc.warranty_until else '' }}" placeholder="{{ gar.proposta.fine.strftime('%d/%m/%Y') }}"></label>
+          <label class="campo">Cosa riguarda<input name="warranty_item" maxlength="200" {{ 'disabled' if not puo_scrivere }} value="{{ doc.warranty_item }}" placeholder="Per esempio: lavatrice Rex"></label>
+        </div>
+        {% if puo_scrivere and not doc.warranty_until %}<button type="button" class="btn vuoto piccolo" data-riempi="warranty_until" data-valore="{{ gar.proposta.fine.strftime('%d/%m/%Y') }}">Usa 2 anni dall'acquisto ({{ gar.proposta.acquisto.strftime('%d/%m/%Y') }})</button>{% endif %}
+        <label class="campo">Scontrino o fattura collegati (facoltativo)
+          <select name="warranty_doc" {{ 'disabled' if not puo_scrivere }}><option value="">— nessuno —</option>
+            {% if gar.scontrino %}<option value="{{ gar.scontrino.id }}" selected>{{ gar.scontrino.title }}</option>{% endif %}
+            {% for d in gar.recenti %}{% if not gar.scontrino or d.id != gar.scontrino.id %}<option value="{{ d.id }}">{{ d.title }}</option>{% endif %}{% endfor %}
+          </select></label>
+        <p class="meta">Per i consumatori la garanzia legale è di 2 anni dall'acquisto; quella del produttore può essere più lunga. Tabularium avvisa un mese prima della fine. Per toglierla svuota la data e salva.</p>
+      </details>
       {% endif %}
 
       <label class="campo">Note<textarea name="notes">{{ doc.notes }}</textarea></label>
@@ -256,6 +318,24 @@
      </fieldset>
     </form>
     <form id="f-rate" method="post" action="/doc/{{ doc.id }}/rate"></form>
+
+    {% if p730 %}
+    <section class="riquadro-mini box-730">
+      {% if doc.tax_year %}
+      <p><strong>Cartella 730 {{ doc.tax_year }}</strong>: {{ tipi_730[doc.tax_kind] if doc.tax_kind in tipi_730 else 'Altre spese' }}{% if doc.tax_amount is not none %}, {{ ('%.2f'|format(doc.tax_amount)).replace('.', ',') }} €{% endif %}.
+        <a href="/730?anno={{ doc.tax_year }}">Apri la cartella</a></p>
+      {% if puo_scrivere %}<form method="post" action="/730/togli/{{ doc.id }}?anno={{ doc.tax_year }}"><button class="btn vuoto piccolo" type="submit">Togli dalla cartella 730</button></form>{% endif %}
+      {% elif puo_scrivere %}
+      <form method="post" action="/730/aggiungi" class="riga-campi" autocomplete="off">
+        <input type="hidden" name="ids" value="{{ doc.id }}"><input type="hidden" name="torna" value="/doc/{{ doc.id }}">
+        <label class="campo">Cartella 730 dell'anno<input name="anno" type="number" min="2000" max="2100" value="{{ p730.anno }}"></label>
+        <label class="campo">Tipo di spesa<select name="tax_kind">{% for k, t in tipi_730.items() %}<option value="{{ k }}" {{ 'selected' if p730.tipo == k }}>{{ t }}</option>{% endfor %}</select></label>
+        <label class="campo">Importo detraibile (€)<input name="tax_amount" inputmode="decimal" value="{{ ('%.2f'|format(doc.amount)).replace('.', ',') if doc.amount is not none else '' }}"></label>
+        <button class="btn piccolo" type="submit">Metti nella cartella 730</button>
+      </form>
+      {% endif %}
+    </section>
+    {% endif %}
 
     <h2>Documenti collegati</h2>
     {% if collegati %}

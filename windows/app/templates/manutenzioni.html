@@ -1,0 +1,80 @@
+{% extends "base.html" %}
+{% block title %}Manutenzioni - Tabularium{% endblock %}
+{% block corpo %}
+<h1>Manutenzioni</h1>
+<p class="meta">I lavori da rifare a intervalli fissi: caldaia, condizionatori, estintori, canna fumaria. Quando il lavoro è fatto premi «Fatto»: scrivi chi è venuto, quanto è costato e allega la ricevuta. La prossima volta si conta dal giorno in cui è stato fatto davvero.</p>
+
+{% if l_case|length > 1 %}
+<nav class="schede" aria-label="Filtra per casa">
+  <a class="{{ 'on' if not casa }}" href="/manutenzioni">Tutte le case</a>
+  {% for h in l_case %}<a class="{{ 'on' if casa == h.id|string }}" href="/manutenzioni?casa={{ h.id }}">{{ h.name }}</a>{% endfor %}
+  <a class="{{ 'on' if casa == '0' }}" href="/manutenzioni?casa=0">Senza casa</a>
+</nav>
+{% endif %}
+
+{% if righe %}
+<table class="tab manut">
+  <thead><tr><th>Lavoro</th>{% if l_case %}<th>Casa</th>{% endif %}<th>Prossima volta</th><th>Si ripete</th><th>Ultima volta</th>{% if puo_scrivere %}<th></th>{% endif %}</tr></thead>
+  <tbody>
+  {% for r in righe %}
+    <tr class="{{ 'spento' if r.chiusa }}">
+      <td><strong>{{ r.title }}</strong>{% if r.ditta %}<br><span class="meta">{{ r.ditta }}{% if r.tel %} · <a href="tel:{{ r.tel|replace(' ', '') }}">{{ r.tel }}</a>{% endif %}</span>{% endif %}{% if r.notes %}<br><span class="meta">{{ r.notes }}</span>{% endif %}</td>
+      {% if l_case %}<td>{{ r.casa or '—' }}</td>{% endif %}
+      <td>{% if r.chiusa %}<span class="meta">non si ripete</span>{% else %}{{ r.next_date.strftime('%d/%m/%Y') }}<br><span class="st-{{ r.stato }}">
+        {% if r.giorni < 0 %}era {{ -r.giorni }} {{ 'giorno' if r.giorni == -1 else 'giorni' }} fa{% elif r.giorni == 0 %}oggi{% else %}tra {{ r.giorni }} {{ 'giorno' if r.giorni == 1 else 'giorni' }}{% endif %}</span>{% endif %}</td>
+      <td>{{ testo_mesi(r.months) }}</td>
+      <td>{% if r.ultima %}{{ r.ultima.strftime('%d/%m/%Y') }}<br><a class="meta" href="/manutenzioni?storico={{ r.id }}{{ '&casa=' ~ casa if casa }}#storico">storico ({{ r.n_fatti }})</a>{% else %}<span class="meta">—</span>{% endif %}</td>
+      {% if puo_scrivere %}
+      <td><div class="azioni">
+        {% if not r.chiusa %}<button class="btn piccolo" type="button" data-apri="fatto-{{ r.id }}">Fatto</button>{% endif %}
+        <a class="btn vuoto piccolo" href="/manutenzioni?modifica={{ r.id }}#nuova">Modifica</a>
+        <form method="post" action="/ricorrenze/{{ r.id }}/elimina" onsubmit="return confirm('Eliminare questa manutenzione e il suo storico?');"><button class="btn pericolo piccolo" type="submit">Elimina</button></form>
+      </div></td>
+      {% endif %}
+    </tr>
+    {% if puo_scrivere and not r.chiusa %}
+    <tr class="riga-fatto" id="fatto-{{ r.id }}" hidden><td colspan="{{ 6 if l_case else 5 }}">
+      <form method="post" action="/ricorrenze/{{ r.id }}/fatto" class="fatto-form" autocomplete="off">
+        <strong>«{{ r.title }}» fatto</strong>
+        <div class="riga-campi">
+          <label class="campo">Quando<input type="date" name="done_on" value="{{ oggi_iso|default('') }}"></label>
+          {% if l_rubrica %}<label class="campo">Chi è venuto
+            <select name="contact_id"><option value="">—</option>{% for k in l_rubrica %}<option value="{{ k.id }}" {{ 'selected' if r.contact_id == k.id }}>{{ k.name }}</option>{% endfor %}</select></label>{% endif %}
+          <label class="campo">Quanto è costato (€)<input name="cost" inputmode="decimal" placeholder="80,00"></label>
+          <label class="campo">Ricevuta o rapporto
+            <select name="doc_id"><option value="">— nessuno —</option>{% for d in recenti %}<option value="{{ d.id }}">{{ d.title }}</option>{% endfor %}</select></label>
+        </div>
+        <label class="campo">Note<input name="notes" maxlength="500" placeholder="Per esempio: cambiato il termostato, fumi a posto"></label>
+        <button class="btn piccolo" type="submit">Segna come fatto</button>
+        <span class="meta">La ricevuta va prima caricata come documento: qui compaiono gli ultimi caricati.</span>
+      </form>
+    </td></tr>
+    {% endif %}
+  {% endfor %}
+  </tbody>
+</table>
+{% if spese %}<p class="meta">Spese per le manutenzioni{{ ' di questa casa' if casa }}: {% for a in spese %}{{ a.anno }} <strong>{{ ('%.2f'|format(a.tot or 0)).replace('.', ',') }} €</strong> ({{ a.n }} {{ 'intervento' if a.n == 1 else 'interventi' }}){{ '; ' if not loop.last else '.' }}{% endfor %}</p>{% endif %}
+{% else %}
+<p class="vuoto-msg">Nessuna manutenzione{{ ' per questa casa' if casa }}.{% if puo_scrivere %} Aggiungi la prima qui sotto: per esempio la pulizia della caldaia.{% endif %}</p>
+{% endif %}
+
+{% if voce_st %}
+<section class="riquadro" id="storico">
+  <h2 style="margin-top:0">Storico: {{ voce_st.title }}</h2>
+  {% if storia %}
+  <table class="tab">
+    <thead><tr><th>Quando</th><th>Chi</th><th>Costo</th><th>Ricevuta</th><th>Note</th>{% if puo_scrivere %}<th></th>{% endif %}</tr></thead>
+    <tbody>{% for x in storia %}
+      <tr><td>{{ x.done_on.strftime('%d/%m/%Y') }}</td><td>{{ x.ditta or '—' }}</td>
+        <td>{% if x.cost is not none %}{{ ('%.2f'|format(x.cost)).replace('.', ',') }} €{% else %}—{% endif %}</td>
+        <td>{% if x.ricevuta %}<a href="/doc/{{ x.doc_id }}">{{ x.ricevuta }}</a>{% else %}—{% endif %}</td>
+        <td>{{ x.notes }}</td>
+        {% if puo_scrivere %}<td><form method="post" action="/manutenzioni/storico/{{ x.id }}/elimina" onsubmit="return confirm('Togliere questo intervento dallo storico?');"><button class="btn vuoto piccolo pericolo" type="submit">Togli</button></form></td>{% endif %}
+      </tr>{% endfor %}</tbody>
+  </table>
+  {% else %}<p class="meta">Ancora nessun intervento segnato.</p>{% endif %}
+</section>
+{% endif %}
+
+{% if puo_scrivere %}{% include "_ricorrenza_form.html" %}{% endif %}
+{% endblock %}

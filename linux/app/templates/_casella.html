@@ -15,6 +15,12 @@
   </div>
   <label class="campo">Solo da questi mittenti (facoltativo; vanno bene anche solo i domini)
     <input name="senders" value="{{ m.senders if m else '' }}" placeholder="alperia.eu, gruppoiren.it, enel.com"></label>
+  <label class="campo">Indirizzi di casa (facoltativo): da questi prende solo bollette, fatture e polizze
+    <input name="family" value="{{ m.family if m and m.family else '' }}" placeholder="mario.rossi@gmail.com, anna.rossi@libero.it"></label>
+  <p class="meta">Metti qui i vostri indirizzi, per le bollette scaricate dalle app e mandate a voi stessi.
+    Da questi indirizzi Tabularium guarda il contenuto di ogni allegato e prende solo quelli che sono davvero
+    bollette, fatture o polizze: le altre e-mail tra voi (foto, documenti di lavoro) restano dove sono.
+    Qui vanno gli indirizzi completi, non i domini.</p>
   <label class="spunta"><input type="checkbox" name="active" {{ 'checked' if not m or m.active }}> Controlla questa casella ogni 5 minuti</label>
   <label class="spunta"><input type="checkbox" name="mark_read" {{ 'checked' if not m or m.mark_read }}> Segna come letti i messaggi da cui prende documenti</label>
   <p class="meta">La password resta cifrata nel database; i messaggi non vengono cancellati dalla casella. Tabularium legge i messaggi <strong>non letti</strong>: per prendere anche quelli già aperti (o arrivati prima di collegare la casella) usa «Recupera gli ultimi 30 giorni».</p>

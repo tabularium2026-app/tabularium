@@ -7,7 +7,19 @@ set -euo pipefail
 SCRIPT="$(readlink -f "$0")"
 if [ "$(id -u)" -ne 0 ]; then exec sudo bash "$SCRIPT" "$@"; fi
 cd "$(dirname "$SCRIPT")"
+if [ -f .env ] && grep -q '^TAB_MODO=notebook' .env; then
+  echo "Tabularium è installato come notebook/PC desktop: qui la rete la gestisce il sistema (Wi-Fi)"
+  echo "e cambiarla a mano potrebbe toglierti la connessione. Non cambio nulla."
+  echo "Per il telefono: riserva a questo PC un indirizzo fisso dal router di casa (DHCP statico),"
+  echo "poi scrivi quell'indirizzo in PUBLIC_URL nel file .env e lancia  sudo docker compose up -d"
+  exit 1
+fi
 command -v netplan >/dev/null || { echo "Questo sistema non usa netplan (serve Ubuntu Server). Non cambio nulla."; exit 1; }
+if systemctl is-active --quiet NetworkManager; then
+  echo "Qui la rete la gestisce NetworkManager (sistema con desktop): non cambio nulla."
+  echo "Riserva a questo PC un indirizzo fisso dal router di casa (DHCP statico)."
+  exit 1
+fi
 
 IFACE="$(ip route show default | awk '{print $5; exit}')"
 GW="$(ip route show default | awk '{print $3; exit}')"

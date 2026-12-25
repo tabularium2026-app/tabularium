@@ -1,10 +1,13 @@
-TABULARIUM 3.4.5 - LINUX
-========================
-L'archivio dei documenti di casa, per Ubuntu Server (consigliato dentro una macchina virtuale).
+TABULARIUM 3.7 - LINUX
+======================
+L'archivio dei documenti di casa, per Linux: server Ubuntu/Debian (anche in macchina virtuale)
+oppure notebook/PC con il desktop derivato da Debian/Ubuntu o da Arch.
 Software libero, licenza GNU AGPL-3.0 (vedi LICENSE.txt e TERZE-PARTI.txt). Copyright (C) 2026 ByMe.
 
 PREREQUISITI
-  - Ubuntu Server LTS (24.04 o successiva), installato su un PC o in una macchina virtuale
+  - SERVER: Ubuntu Server LTS (24.04 o successiva) o Debian 12+, su un PC o in una macchina virtuale
+  - NOTEBOOK/PC CON DESKTOP: Ubuntu 22.04+, Linux Mint 21+, Debian 12+, EndeavourOS, Manjaro o Arch
+    (vedi «INSTALLARE SU UN NOTEBOOK» qui sotto e il manuale)
   - macchina virtuale: VMware Workstation/Player o VirtualBox, virtualizzazione attiva nel BIOS,
     almeno 2 CPU, 4 GB di RAM e 20 GB di disco (piu' lo spazio per i documenti),
     scheda di rete in modalita' BRIDGE (cosi' il telefono la raggiunge)
@@ -19,10 +22,10 @@ CREARE LA MACCHINA VIRTUALE (una volta sola) - i passi completi sono nel manuale
   4. Al termine entra con il tuo utente e annota l'indirizzo che compare con:  hostname -I
 
 INSTALLARE TABULARIUM
-  1. Copia Tabularium-3.4.5-Linux.zip nella VM (WinSCP, oppure  scp Tabularium-3.4.5-Linux.zip UTENTE@IP-DELLA-VM:)
+  1. Copia Tabularium-3.7-Linux.zip nella VM (WinSCP, oppure  scp Tabularium-3.7-Linux.zip UTENTE@IP-DELLA-VM:)
   2. Nella VM:
        sudo apt install -y unzip
-       unzip Tabularium-3.4.5-Linux.zip && cd tabularium
+       unzip Tabularium-3.7-Linux.zip && cd tabularium
   3. (Facoltativo) Se hai aggiunto un secondo disco virtuale per i dati:
        lsblk                                  # trova il disco, es. /dev/sdb
        sudo ./prepara-disco-dati.sh /dev/sdb
@@ -33,11 +36,18 @@ INSTALLARE TABULARIUM
      permette di sceglierne un altro e aggiorna da solo la configurazione di Tabularium.
   6. Dal telefono o dal PC apri  http://INDIRIZZO-DELLA-VM
 
+INSTALLARE SU UN NOTEBOOK O PC CON IL DESKTOP
+  1. Estrai lo zip nella tua home (tasto destro > Estrai qui) e apri un terminale nella cartella tabularium.
+  2. Lancia:   ./installa.sh      e alla domanda scegli «2) notebook» (e' gia' la risposta proposta).
+  3. Alla fine: icona «Tabularium» nel menu delle applicazioni, dati in ~/Tabularium-dati, cartella
+     «Tabularium - metti qui i documenti» sul desktop. Annota utente e password del riepilogo.
+  Non usare imposta-ip.sh: per il telefono riserva l'indirizzo dal router di casa.
+
 AGGIORNARE (i dati non si toccano)
   Copia il nuovo zip nella VM e, dalla cartella che lo contiene:
-       unzip -o Tabularium-3.4.5-Linux.zip
+       unzip -o Tabularium-3.7-Linux.zip
        cd tabularium
-       docker compose up -d --build
+       sudo docker compose up -d --build
   Il file .env, il database e i documenti in /dati restano com'erano.
 
 DOVE STANNO I DATI (tutto in /dati)
@@ -69,6 +79,95 @@ HTTPS (facoltativo)
 PRIVACY
   Documenti e database restano nella VM. Gli avvisi sul telefono (se attivati) passano dal server
   pubblico ntfy.sh e contengono solo il titolo del documento e i giorni alla scadenza.
+
+NOVITA' DELLA VERSIONE 3.7
+  - Nuove funzioni, SPENTE dopo l'aggiornamento (Impostazioni → Funzioni):
+    Garanzie (fine garanzia, scontrino collegato, avvisi un mese e una settimana prima, calendario);
+    Cosa serve per… (liste di documenti per una pratica: cosa c'e', cosa e' scaduto, cosa manca);
+    Cartella 730 (documenti dell'anno per tipo di spesa con totali, proposte, ZIP/PDF/e-mail);
+    Scheda emergenza (per ogni persona: gruppo sanguigno, allergie, farmaci, medico, chi chiamare; da stampare).
+  - Uscite che si ripetono: pulsanti per le tasse di ogni anno (IMU acconto e saldo, TARI, bollo auto, canone TV).
+  - Nuovo gruppo «Pratiche di casa» nel pannello Funzioni.
+  - Linux: lo stesso pacchetto si installa anche su notebook e PC con il desktop, derivati da Debian/Ubuntu
+    (Ubuntu, Mint, Pop!_OS…) o da Arch (EndeavourOS, Manjaro…). installa.sh riconosce il sistema, chiede solo
+    «server o notebook?» (con la risposta proposta) e mostra un riepilogo. Notebook: dati in ~/Tabularium-dati,
+    backup alle 12:30, icona nel menu, cartella «Tabularium - metti qui i documenti» sul desktop, rete non toccata.
+  - Linux: backup automatico con un timer di sistema (recupera il backup saltato a computer spento), apertura del
+    firewall per il telefono (ufw/firewalld), porta 8080 se la 80 e' occupata.
+  - AGGIORNANDO ALLA 3.7 SU LINUX: dopo «sudo docker compose up -d --build» lancia UNA VOLTA «./installa.sh»
+    (non tocca dati, password e modalita'; sostituisce il vecchio backup del cron con il timer).
+
+NOVITA' DELLA VERSIONE 3.6
+  - Menu piu' corto, diviso in: Documenti, Da fare (scadenze, bollette, uscite per conto, manutenzioni),
+    Casa e famiglia (schede Persone, Case, Conti e carte, Rubrica), Impostazioni (una pagina con tutte le
+    impostazioni dell'amministratore). «Gestione → Funzioni» ora e' «Impostazioni → Funzioni».
+  - Funzioni a livelli: Essenziale, Con le bollette, Completo, con un clic. Gruppi, «dove la trovi»,
+    funzioni che ne richiedono altre (si fermano senza perdere dati), prossimo passo consigliato.
+  - Conti e carte: anche bancomat e prepagate collegati al conto (soldi che escono subito); conti di uso
+    quotidiano o di risparmio; totali sempre per conto.
+  - Nuove funzioni, SPENTE dopo l'aggiornamento: Uscite che si ripetono (mutuo, affitto, condominio,
+    abbonamenti), Spese delle carte di credito (totale del mese o stima, addebito il mese dopo),
+    Manutenzioni della casa (per casa, «Fatto» con chi, costo e ricevuta, storico).
+  - Pagina «Uscite per conto»: cosa esce da ogni conto giorno per giorno, totali e giorno piu' pesante;
+    avvisi 3 giorni prima, il giorno prima e il giorno stesso, con il totale del giorno per conto.
+  - Polizze: rate tra le uscite dal conto scelto; preavviso di disdetta con avviso e calendario.
+  - Frequenze libere («ogni 18 mesi») e date scritte come «tra 18 mesi».
+  - Le installazioni nuove partono dal livello «Essenziale».
+
+NOVITA' DELLA VERSIONE 3.5.3
+  - Ricerca avanzata: si ordina toccando l'intestazione di una colonna (▲ crescente, un altro tocco ▼
+    decrescente), anche per famiglia, etichetta, casa e conto. Vale anche per il CSV e le ricerche salvate.
+
+NOVITA' DELLA VERSIONE 3.5.2
+  - Ricerca avanzata: per famiglia, etichetta, casa, intestatario e «si paga con» si spuntano uno o piu'
+    valori; per le etichette «almeno una di», «tutte», «nessuna di». Filtro per elenchi lunghi.
+  - Corretto: dopo l'aggiornamento il browser poteva tenere la vecchia grafica e i vecchi comandi
+    (in Ricerca avanzata «Aggiungi una condizione» non rispondeva). Ora le pagine chiedono i file della
+    versione installata.
+
+NOVITA' DELLA VERSIONE 3.5.1
+  - Ricerca avanzata (nuova funzione, SPENTA all'inizio: si accende in «Funzioni»): condizioni su campo,
+    confronto e valore (=, diverso, >, <, >=, <=, tra, contiene, non contiene, inizia con, vuoto, non vuoto),
+    tutte (E) o almeno una (O), ordinamento, colonne a scelta, totale degli importi, date anche come
+    «oggi+30». Esportazione in CSV per Excel, ZIP o PDF dei documenti scelti, ricerche salvate con un nome.
+
+NOVITA' DELLA VERSIONE 3.5
+  - Quattro nuove funzioni, SPENTE dopo l'aggiornamento: si accendono una alla volta in «Funzioni».
+  - Persone di casa: a chi e' intestata una bolletta, chi e' titolare di un conto o di una carta.
+  - Case: ogni bolletta dice a quale casa si riferisce (riconosciuta dall'indirizzo di fornitura).
+  - Conti e carte: solo nome e ultime 4 cifre (mai numeri completi ne' IBAN). Ogni bolletta dice con che
+    cosa si paga («Si paga con»: conto, carta oppure a mano). Per le carte di credito i soldi escono dal
+    conto collegato il giorno di addebito del mese dopo.
+  - Casa, intestatario e pagamento vengono ricordati per contratto (fornitore + codice cliente): le
+    bollette successive li hanno gia'.
+  - Scadenze, avvisi sul telefono, calendario e riepilogo: gli addebiti alla data in cui escono davvero
+    i soldi, divisi per conto, con i totali.
+  - Rubrica fornitori: telefono, e-mail e sito, visibili nella scheda della bolletta.
+
+NOVITA' DELLA VERSIONE 3.4.9
+  - Installazioni nuove: si parte con l'essenziale piu' la cartella dei documenti in arrivo;
+    bollette, casella e-mail e il resto si accendono in «Funzioni». Gli aggiornamenti non cambiano.
+
+NOVITA' DELLA VERSIONE 3.4.8
+  - Proposta della famiglia per bollette e polizze anche senza testi simili: quella data alle altre
+    bollette dello stesso fornitore (o alle altre polizze), poi quella delle altre bollette, e la prima
+    volta una famiglia dal nome adatto («Bollette», «Utenze», «Fatture», «Assicurazioni», «Polizze»).
+    La proposta dice perche'. Dopo l'aggiornamento viene fatta una volta anche per quelle gia' archiviate.
+
+NOVITA' DELLA VERSIONE 3.4.7
+  - Addebiti automatici sul conto (RID/SDD): avviso sul telefono 3 giorni prima, il giorno prima e il
+    giorno stesso del prelievo, con l'importo e il totale di quel giorno; in Scadenze la tabella
+    «Addebiti automatici sul conto» giorno per giorno con i totali; addebiti anche nel calendario, nel
+    riepilogo per e-mail e nel riquadro della prima pagina.
+  - Spegnendo e riaccendendo la funzione «Bollette» non si perde nulla; alla riaccensione le bollette
+    arrivate nel frattempo vengono controllate.
+
+NOVITA' DELLA VERSIONE 3.4.6
+  - Caselle e-mail personali: nuovo campo «Indirizzi di casa». Da questi indirizzi (per esempio le
+    bollette scaricate dall'app e mandate a se stessi o al coniuge) Tabularium guarda il contenuto di ogni
+    allegato e prende solo bollette, fatture e polizze; foto e altri documenti restano nella posta e il
+    registro dice perche'. Dai fornitori («Solo da questi mittenti») continua a prendere tutto.
+  - Il campo dei mittenti accetta fino a 1000 caratteri.
 
 NOVITA' DELLA VERSIONE 3.4.5
   - Bollette da verificare: «Indica i dati nel testo della bolletta». Si seleziona un valore nel testo

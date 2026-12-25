@@ -11,22 +11,32 @@
 {% if proposte %}
 <p class="avviso">Documenti con una proposta di classificazione: aprili uno alla volta e premi «Va bene» o «No». · <a href="/">mostra tutto</a></p>
 {% endif %}
-{% if (in_scadenza or ric_scadenza or pag_scadenza or da_scaricare) and not q and not sel and not sel_tag and not proposte %}
+{% if (in_scadenza or ric_scadenza or pag_scadenza or da_scaricare or disdette or tot_giorni or garanzie_in_scadenza) and not q and not sel and not sel_tag and not proposte %}
 <section class="scadenze-box" aria-labelledby="t-scad">
   <h2 id="t-scad">Da rinnovare o da fare</h2>
   <ul>
   {% for s in da_scaricare %}
     <li><a href="/doc/{{ s.id }}">{{ s.title }}</a>: <span class="st-presto">da scaricare dall'area clienti</span></li>
   {% endfor %}
+  {% for g in tot_giorni %}
+    <li><a href="/uscite">Da {{ g.conto }}</a>: <span class="st-presto">{% if g.giorni == 0 %}oggi{% elif g.giorni == 1 %}domani{% else %}il {{ g.giorno.strftime('%d/%m') }}{% endif %} escono in tutto {{ ('%.2f'|format(g.tot)).replace('.', ',') }} € ({{ g.voci|length }} uscite)</span></li>
+  {% endfor %}
+  {% for s in garanzie_in_scadenza %}
+    <li><a href="/doc/{{ s.id }}">{{ s.warranty_item or s.title }}</a>: <span class="st-presto">la garanzia finisce {% if s.giorni == 0 %}oggi{% else %}il {{ s.warranty_until.strftime('%d/%m/%Y') }}{% endif %}</span></li>
+  {% endfor %}
+  {% for s in disdette %}
+    <li><a href="/doc/{{ s.id }}">{{ s.title }}</a>: <span class="st-presto">se non vuoi rinnovare, disdici entro il {{ s.entro.strftime('%d/%m/%Y') }}</span></li>
+  {% endfor %}
   {% for s in pag_scadenza %}
-    <li><a href="/doc/{{ s.id }}">{{ s.title }}</a>{% if s.amount is not none %} ({{ ('%.2f'|format(s.amount)).replace('.', ',') }} €){% endif %}:
+    <li><a href="{{ s.link or '/doc/' ~ s.id }}">{{ s.title }}</a>{% if s.amount is not none %} ({{ ('%.2f'|format(s.amount)).replace('.', ',') }} €){% endif %}:
       <span class="st-{{ 'scaduto' if s.giorni < 0 else 'presto' }}">
-      {% if s.giorni < 0 %}da pagare entro il {{ s.pay_due.strftime('%d/%m/%Y') }}, scaduta
+      {% if s.autopay %}{{ 'addebito' if s.tipo|default('bolletta') == 'bolletta' else 'esce' }} {% if s.conto and s.conto != 'Conto non indicato' %}da {{ s.conto }} {% else %}dal conto {% endif %}{% if s.giorni == 0 %}oggi{% elif s.giorni == 1 %}domani{% else %}il {{ s.pay_due.strftime('%d/%m/%Y') }}{% endif %}
+      {% elif s.giorni < 0 %}da pagare entro il {{ s.pay_due.strftime('%d/%m/%Y') }}, scaduta
       {% elif s.giorni == 0 %}da pagare oggi
       {% else %}da pagare entro il {{ s.pay_due.strftime('%d/%m/%Y') }}{% endif %}</span></li>
   {% endfor %}
   {% for s in ric_scadenza %}
-    <li><a href="/scadenze#ricorrenti">{{ s.title }}</a>:
+    <li><a href="{{ '/manutenzioni' if s.kind == 'manut' and fz.manutenzioni else '/scadenze#ricorrenti' }}">{{ s.title }}</a>:
       <span class="st-{{ 'scaduto' if s.giorni < 0 else 'presto' }}">
       {% if s.giorni < 0 %}era il {{ s.expiry.strftime('%d/%m/%Y') }}, segnala se l'hai fatta
       {% elif s.giorni == 0 %}oggi

@@ -1,0 +1,79 @@
+{% extends "base.html" %}
+{% block title %}Ricerca avanzata - Tabularium{% endblock %}
+{% block corpo %}
+<h1>Ricerca avanzata</h1>
+<p class="meta">Componi le condizioni scegliendo il campo, il confronto e il valore. Per le date puoi scrivere
+  gg/mm/aaaa oppure <strong>oggi</strong>, <strong>oggi+30</strong>, <strong>oggi-7</strong>: comodo nelle ricerche salvate.</p>
+
+{% if salvate %}
+<div class="riquadro salvate">
+  <strong>Ricerche salvate:</strong>
+  {% for s in salvate %}
+    <span class="salvata"><a href="/ricerca?{{ s.spec }}">{{ s.name }}</a>{% if puo_scrivere %}
+      <form method="post" action="/ricerca/{{ s.id }}/elimina" class="in-linea" onsubmit="return confirm('Eliminare la ricerca salvata «{{ s.name|e }}»?')"><button class="link-btn" type="submit" title="Elimina">✕</button></form>{% endif %}</span>
+  {% endfor %}
+</div>
+{% endif %}
+
+<form method="get" action="/ricerca" id="f-ricerca" class="riquadro">
+  <input type="hidden" name="vai" value="1">
+  <p class="modo">Mostra i documenti che soddisfano
+    <select name="modo"><option value="e" {{ 'selected' if modo != 'o' }}>tutte le condizioni (E)</option>
+      <option value="o" {{ 'selected' if modo == 'o' }}>almeno una condizione (O)</option></select></p>
+  <div id="condizioni">
+    {% for c, o, v, v2 in condizioni %}
+    <div class="cond" data-c="{{ c }}" data-o="{{ o }}" data-v="{{ v }}" data-v2="{{ v2 }}"></div>
+    {% endfor %}
+  </div>
+  <p><button class="btn vuoto piccolo" type="button" id="aggiungi-cond">+ Aggiungi una condizione</button></p>
+  <details class="colonne" {{ 'open' if not eseguita }}>
+    <summary>Colonne da mostrare e ordinamento</summary>
+    <div class="scelta-colonne">
+      {% for k in colonne_possibili %}<label class="spunta"><input type="checkbox" name="col" value="{{ k }}" {{ 'checked' if k in colonne }}> {{ campi[k][0] }}</label>{% endfor %}
+    </div>
+    <p>Ordina per
+      <select name="ord">{% for k, x in campi.items() if x[1] != 'parole' %}<option value="{{ k }}" {{ 'selected' if k == ord }}>{{ x[0] }}</option>{% endfor %}</select>
+      <select name="dir"><option value="desc" {{ 'selected' if dir != 'asc' }}>dal più recente / più grande</option>
+        <option value="asc" {{ 'selected' if dir == 'asc' }}>dal più vecchio / più piccolo</option></select></p>
+  </details>
+  <div class="azioni"><button class="btn" type="submit">Cerca</button>
+    <a class="btn vuoto" href="/ricerca">Ricomincia</a></div>
+</form>
+
+{% if errori %}<div class="avviso-errore">{% for e in errori %}<p>{{ e }}</p>{% endfor %}</div>{% endif %}
+
+{% if eseguita %}
+<h2 id="risultato">{{ righe|length }} document{{ 'o' if righe|length == 1 else 'i' }}{% if righe|length >= 2000 %} (mostrati i primi 2000){% endif %}</h2>
+{% if righe %}
+<form method="post" id="f-risultato">
+<div class="barra-risultato">
+  <a class="btn piccolo" href="/ricerca/csv?{{ qs }}" title="Un file da aprire con Excel, con le colonne scelte">Scarica per Excel (CSV)</a>
+  <button class="btn vuoto piccolo" type="submit" formaction="/esporta/zip" data-serve-sel>Scarica i documenti scelti (ZIP)</button>
+  <button class="btn vuoto piccolo" type="submit" formaction="/esporta/pdf" data-serve-sel>Un PDF con i documenti scelti</button>
+  <label class="spunta"><input type="checkbox" id="tutti-q"> scegli tutti</label>
+</div>
+<div class="tabella-scorre">
+<table class="tab esito-q">
+  <thead><tr><th></th>{% for k in colonne %}{% set lo = link_ord(k) %}<th class="{{ 'num' if k == 'amount' }}"><a class="ordina{{ ' attivo' if lo[1] }}" href="{{ lo[0] }}" title="Ordina per {{ campi[k][0]|lower }} (un altro clic inverte l'ordine)">{{ campi[k][0] }} <span class="freccia">{{ lo[1] or '⇅' }}</span></a></th>{% endfor %}</tr></thead>
+  <tbody>
+  {% for r in righe %}
+    <tr><td><input type="checkbox" name="ids" value="{{ r.id }}" class="sel-q"></td>
+    {% for k in colonne %}<td class="{{ 'num' if k == 'amount' }}">{% if k == 'title' %}<a href="/doc/{{ r.id }}">{{ r.title }}</a>{% else %}{{ valore(r, k) }}{% endif %}</td>{% endfor %}</tr>
+  {% endfor %}
+  </tbody>
+  {% if totale is not none %}<tfoot><tr><td></td>{% for k in colonne %}<td class="{{ 'num' if k == 'amount' }}">{% if k == 'amount' %}<strong>{{ ('%.2f'|format(totale)).replace('.', ',') }}</strong>{% elif loop.first %}<strong>Totale</strong>{% endif %}</td>{% endfor %}</tr></tfoot>{% endif %}
+</table>
+</div>
+</form>
+{% endif %}
+{% if puo_scrivere %}
+<form method="post" action="/ricerca/salva" class="salva-ricerca">
+  <input type="hidden" name="qs" value="{{ qs }}">
+  <input name="nome" placeholder="Nome, es. Bollette sopra 100 € non pagate" maxlength="100" required>
+  <button class="btn vuoto piccolo" type="submit">Salva questa ricerca</button>
+</form>
+{% endif %}
+{% endif %}
+
+<script id="q-dati" type="application/json">{{ {'campi': campi, 'operatori': operatori, 'liste': liste}|tojson }}</script>
+{% endblock %}

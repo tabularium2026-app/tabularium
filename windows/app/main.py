@@ -1,4 +1,5 @@
 """Tabularium - gestore documentale per la casa."""
+import calendar
 import csv
 import hashlib
 import io
@@ -49,7 +50,7 @@ TAB_PASSWORD = os.environ["TAB_PASSWORD"]
 TAB_SECRET = os.environ["TAB_SECRET"]
 TESSERACT = os.environ.get("TESSERACT_CMD") or shutil.which("tesseract")
 SENZA_FINESTRA = getattr(subprocess, "CREATE_NO_WINDOW", 0)  # su Windows evita le finestre nere dei programmi lanciati
-VERSION = "3.4.5"
+VERSION = "3.7"
 # Stesso codice per Windows e Linux (dalla 3.0): la piattaforma si capisce da sola o si forza con TAB_PIATTAFORMA.
 PIATTAFORMA = os.environ.get("TAB_PIATTAFORMA") or ("Windows" if os.name == "nt" else "Linux")
 
@@ -257,11 +258,146 @@ CREATE TABLE IF NOT EXISTS mailboxes (
     last_check TEXT NOT NULL DEFAULT '',
     last_result TEXT NOT NULL DEFAULT ''
 );
+ALTER TABLE mailboxes ADD COLUMN IF NOT EXISTS family TEXT NOT NULL DEFAULT '';
 CREATE TABLE IF NOT EXISTS supplier_recipes (
     supplier TEXT PRIMARY KEY,
     fields JSONB NOT NULL DEFAULT '{}',
     confirmed_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+-- v3.5: persone di casa, case, conti e carte, rubrica, contratti (fornitore + codice cliente)
+CREATE TABLE IF NOT EXISTS persons (
+    id SERIAL PRIMARY KEY,
+    name TEXT NOT NULL,
+    short TEXT NOT NULL DEFAULT '',
+    notes TEXT NOT NULL DEFAULT '',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS houses (
+    id SERIAL PRIMARY KEY,
+    name TEXT NOT NULL,
+    address TEXT NOT NULL DEFAULT '',
+    notes TEXT NOT NULL DEFAULT '',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS accounts (
+    id SERIAL PRIMARY KEY,
+    name TEXT NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'conto',
+    last4 TEXT NOT NULL DEFAULT '',
+    bank TEXT NOT NULL DEFAULT '',
+    person_id INTEGER REFERENCES persons(id) ON DELETE SET NULL,
+    linked_id INTEGER REFERENCES accounts(id) ON DELETE SET NULL,
+    charge_day INTEGER,
+    active BOOLEAN NOT NULL DEFAULT TRUE,
+    notes TEXT NOT NULL DEFAULT '',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS contacts (
+    id SERIAL PRIMARY KEY,
+    name TEXT NOT NULL,
+    category TEXT NOT NULL DEFAULT '',
+    phone TEXT NOT NULL DEFAULT '',
+    email TEXT NOT NULL DEFAULT '',
+    address TEXT NOT NULL DEFAULT '',
+    website TEXT NOT NULL DEFAULT '',
+    notes TEXT NOT NULL DEFAULT '',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS contracts (
+    id SERIAL PRIMARY KEY,
+    supplier TEXT NOT NULL,
+    customer_code TEXT NOT NULL DEFAULT '',
+    house_id INTEGER REFERENCES houses(id) ON DELETE SET NULL,
+    person_id INTEGER REFERENCES persons(id) ON DELETE SET NULL,
+    account_id INTEGER REFERENCES accounts(id) ON DELETE SET NULL,
+    by_hand BOOLEAN NOT NULL DEFAULT FALSE,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (supplier, customer_code)
+);
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS house_id INTEGER REFERENCES houses(id) ON DELETE SET NULL;
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS person_id INTEGER REFERENCES persons(id) ON DELETE SET NULL;
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS account_id INTEGER REFERENCES accounts(id) ON DELETE SET NULL;
+CREATE TABLE IF NOT EXISTS saved_queries (
+    id SERIAL PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE,
+    spec TEXT NOT NULL,
+    created_by TEXT NOT NULL DEFAULT '',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+ALTER TABLE accounts ADD COLUMN IF NOT EXISTS purpose TEXT NOT NULL DEFAULT '';
+CREATE TABLE IF NOT EXISTS outflows (
+    id SERIAL PRIMARY KEY,
+    name TEXT NOT NULL,
+    category TEXT NOT NULL DEFAULT '',
+    amount NUMERIC(12,2),
+    months INT NOT NULL DEFAULT 1,
+    next_date DATE NOT NULL,
+    end_date DATE,
+    account_id INTEGER REFERENCES accounts(id) ON DELETE SET NULL,
+    house_id INTEGER REFERENCES houses(id) ON DELETE SET NULL,
+    doc_id INTEGER REFERENCES documents(id) ON DELETE SET NULL,
+    active BOOLEAN NOT NULL DEFAULT TRUE,
+    notes TEXT NOT NULL DEFAULT '',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS card_spend (
+    account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    month DATE NOT NULL,
+    amount NUMERIC(12,2) NOT NULL,
+    PRIMARY KEY (account_id, month)
+);
+CREATE TABLE IF NOT EXISTS notif_out (
+    chiave TEXT NOT NULL,
+    due DATE NOT NULL,
+    step INT NOT NULL,
+    sent_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (chiave, due, step)
+);
+ALTER TABLE recurring ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT '';
+ALTER TABLE recurring ADD COLUMN IF NOT EXISTS closed BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE recurring ADD COLUMN IF NOT EXISTS house_id INTEGER REFERENCES houses(id) ON DELETE SET NULL;
+ALTER TABLE recurring ADD COLUMN IF NOT EXISTS contact_id INTEGER REFERENCES contacts(id) ON DELETE SET NULL;
+ALTER TABLE recurring ADD COLUMN IF NOT EXISTS doc_id INTEGER REFERENCES documents(id) ON DELETE SET NULL;
+CREATE TABLE IF NOT EXISTS rec_done (
+    id SERIAL PRIMARY KEY,
+    rec_id INTEGER NOT NULL REFERENCES recurring(id) ON DELETE CASCADE,
+    done_on DATE NOT NULL DEFAULT CURRENT_DATE,
+    contact_id INTEGER REFERENCES contacts(id) ON DELETE SET NULL,
+    cost NUMERIC(12,2),
+    doc_id INTEGER REFERENCES documents(id) ON DELETE SET NULL,
+    notes TEXT NOT NULL DEFAULT '',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS notice_days INT;
+-- v3.7: garanzie, cartella 730, «cosa serve per», scheda emergenza
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS warranty_until DATE;
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS warranty_item TEXT NOT NULL DEFAULT '';
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS warranty_doc INT REFERENCES documents(id) ON DELETE SET NULL;
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS tax_year INT;
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS tax_kind TEXT NOT NULL DEFAULT '';
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS tax_amount NUMERIC(12,2);
+CREATE TABLE IF NOT EXISTS checklists (
+    id SERIAL PRIMARY KEY,
+    name TEXT NOT NULL,
+    notes TEXT NOT NULL DEFAULT '',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS checklist_items (
+    id SERIAL PRIMARY KEY,
+    checklist_id INT NOT NULL REFERENCES checklists(id) ON DELETE CASCADE,
+    pos INT NOT NULL DEFAULT 0,
+    label TEXT NOT NULL,
+    keywords TEXT NOT NULL DEFAULT '',
+    doc_id INT REFERENCES documents(id) ON DELETE SET NULL,
+    done BOOLEAN NOT NULL DEFAULT FALSE
+);
+ALTER TABLE persons ADD COLUMN IF NOT EXISTS em_blood TEXT NOT NULL DEFAULT '';
+ALTER TABLE persons ADD COLUMN IF NOT EXISTS em_allergies TEXT NOT NULL DEFAULT '';
+ALTER TABLE persons ADD COLUMN IF NOT EXISTS em_meds TEXT NOT NULL DEFAULT '';
+ALTER TABLE persons ADD COLUMN IF NOT EXISTS em_doctor INT REFERENCES contacts(id) ON DELETE SET NULL;
+ALTER TABLE persons ADD COLUMN IF NOT EXISTS em_contacts TEXT NOT NULL DEFAULT '';
+ALTER TABLE persons ADD COLUMN IF NOT EXISTS em_notes TEXT NOT NULL DEFAULT '';
+ALTER TABLE persons ADD COLUMN IF NOT EXISTS em_birth DATE;
 """
 
 STOP = threading.Event()
@@ -420,6 +556,15 @@ def leggi_polizza(testo: str) -> dict:
             d = [max(tutte, key=lambda x: x[1])] if tutte else []
         if d:
             out["pagato_fino"] = d[0][1]
+    # v3.6: il preavviso di disdetta («disdetta … almeno 30 giorni prima della scadenza», «preavviso di 60 giorni»)
+    m = re.search(r"(?:disdett\w*|recesso)[^.]{0,120}?(?:almeno|entro|preavviso\s+di)\s+(\d{1,3}|un|due|tre|sei)\s+"
+                  r"(giorn\w*|mes\w*)", testo, re.I) or \
+        re.search(r"preavviso\s+(?:di\s+)?(?:almeno\s+)?(\d{1,3}|un|due|tre|sei)\s+(giorn\w*|mes\w*)[^.]{0,80}?disdett", testo, re.I)
+    if m:
+        n = {"un": 1, "due": 2, "tre": 3, "sei": 6}.get(m.group(1).lower()) or int(m.group(1))
+        giorni = n * 30 if m.group(2).lower().startswith("mes") else n
+        if 1 <= giorni <= 365:
+            out["preavviso"] = giorni
     return out
 
 
@@ -632,6 +777,7 @@ def rileggi_fornitore(c, fornitore: str, salvo: int | None = None) -> tuple[int,
                      WHERE id=%s""",
                   (b.get("invoice_no"), b.get("customer_code"), b.get("issue_date"), b.get("supply_addr"),
                    b.get("pod"), b.get("pdr"), b.get("amount"), b.get("pay_due"), bool(b.get("autopay")), r["id"]))
+        collega_bolletta(c, r["id"])
         if bolle and controlla_bolletta(c, r["id"]) == "ok" and r["bill_state"] != "ok":
             ok += 1
     return len(righe), ok
@@ -720,6 +866,16 @@ def riesamina_info() -> None:
                                  WHERE info_ver < %s AND ocr_state IN ('ok','fail','skip') ORDER BY id LIMIT 50""",
                               (INFO_VER,)).fetchall()
             if not righe:
+                # v3.4.8, una volta: proposta della famiglia per bollette e polizze già archiviate senza famiglia
+                if imp_leggi(c).get("fam_tipo_fatto") != "1":
+                    for d in c.execute("""SELECT id FROM documents WHERE deleted_at IS NULL AND family_id IS NULL
+                                          AND suggest IS NULL AND (supplier IS NOT NULL OR extra ? 'polizza'
+                                          OR extra ? 'certificato' OR extra ? 'fraz')""").fetchall():
+                        try:
+                            classifica_doc(c, d["id"])
+                        except Exception:
+                            pass
+                    imp_scrivi(c, fam_tipo_fatto="1")
                 return
             for r in righe:
                 testo = r["ocr_text"] or ""
@@ -743,6 +899,8 @@ def applica_info(c, doc_id: int, testo: str, scad: date | None = None) -> date |
         extra["rata"] = pol["rata"].isoformat()
     if pol.get("rata_importo"):
         extra["rata_importo"] = pol["rata_importo"]
+    if pol.get("preavviso"):  # v3.6: preavviso di disdetta, solo se non l'ha già scritto l'utente
+        c.execute("UPDATE documents SET notice_days=%s WHERE id=%s AND notice_days IS NULL", (pol["preavviso"], doc_id))
     if pol.get("pagato_fino"):
         extra["certificato"] = True
         extra["pagato_fino"] = pol["pagato_fino"].isoformat()
@@ -769,6 +927,7 @@ def applica_info(c, doc_id: int, testo: str, scad: date | None = None) -> date |
                       (b.get("supplier"), b.get("invoice_no"), b.get("customer_code"), b.get("issue_date"),
                        b.get("supply_addr"), b.get("pod"), b.get("pdr"), b.get("amount"), b.get("pay_due"),
                        bool(b.get("autopay")), doc_id))
+            collega_bolletta(c, doc_id)  # v3.5: casa, intestatario, conto/carta
             if funzione_attiva(c, "bollette"):
                 controlla_bolletta(c, doc_id)
         # una bolletta non «scade»: le date che trova sono di pagamento o dell'offerta (v3.3.2)
@@ -1138,7 +1297,8 @@ def titolo_da_file(doc) -> bool:
 def proponi_classificazione(c, doc_id: int) -> dict | None:
     """Confronta il testo del documento con quelli già classificati (famiglia o etichette)
     e propone famiglia, etichette e titolo. Ritorna None se non c'è niente da proporre."""
-    doc = c.execute("""SELECT id, title, filename, notes, ocr_text, family_id, doc_date, created_at
+    doc = c.execute("""SELECT id, title, filename, notes, ocr_text, family_id, doc_date, created_at,
+                              supplier, amount, pay_due, pay_auto, bill_state, extra
                        FROM documents WHERE id=%s""", (doc_id,)).fetchone()
     if not doc:
         return None
@@ -1195,6 +1355,15 @@ def proponi_classificazione(c, doc_id: int) -> dict | None:
                 nome = next(a["famiglia"] for _, a in vicini if a["family_id"] == fid)
                 proposta.update(family_id=fid, family=nome,
                                 sicura=primo >= 0.35 and punti / tot >= 0.8 and accordo >= 2)
+    if not doc["family_id"]:
+        # per bollette e polizze vale di più quello che sappiamo del tipo che la somiglianza del testo
+        fam = famiglia_per_tipo(c, doc)
+        if fam and proposta.get("family_id") == fam["family_id"]:
+            proposta.update(sicura=bool(proposta.get("sicura") or fam["sicura"]), perche=fam["perche"])
+        elif fam and (not proposta.get("family_id") or fam["sicura"] or not proposta.get("sicura")):
+            proposta.update(fam)
+    if vicini:
+        tot = sum(s for s, _ in vicini)
         voti_t: dict = {}
         for sim, a in vicini:
             for t in a["tag_ids"]:
@@ -1224,6 +1393,42 @@ def proponi_classificazione(c, doc_id: int) -> dict | None:
     if not (proposta.get("family_id") or proposta["tags"]):
         return None
     return proposta
+
+
+def famiglia_per_tipo(c, doc) -> dict | None:
+    """v3.4.8: per bollette e polizze la famiglia si propone anche senza testi simili.
+    1) la famiglia data alle altre bollette dello stesso fornitore (o alle altre polizze);
+    2) quella più usata per tutte le bollette;  3) alla prima volta, una famiglia dal nome adatto."""
+    x = doc.get("extra") or {}
+    polizza = bool(x.get("polizza") or x.get("certificato") or x.get("fraz"))
+    bolletta = not polizza and bool(doc.get("supplier") or (doc.get("pay_auto") and (doc.get("amount") is not None
+                                                                                      or doc.get("pay_due"))))
+    if not (polizza or bolletta) or doc.get("bill_state") == "no":
+        return None
+    def piu_usata(where: str, args: tuple):
+        r = c.execute(f"""SELECT d.family_id, f.name, count(*) AS n FROM documents d JOIN families f ON f.id=d.family_id
+                          WHERE d.deleted_at IS NULL AND d.id<>%s AND ({where})
+                          GROUP BY d.family_id, f.name ORDER BY n DESC LIMIT 2""", (doc["id"],) + args).fetchall()
+        return r
+    if polizza:
+        passi = [("d.extra ? 'polizza' OR d.extra ? 'certificato' OR d.extra ? 'fraz'", (), "delle altre polizze")]
+        nomi = r"assicura|polizz"
+    else:
+        passi = ([("lower(d.supplier)=lower(%s)", (doc["supplier"],), f"delle altre bollette di {doc['supplier']}")]
+                 if doc.get("supplier") else []) + \
+                [("d.supplier IS NOT NULL AND d.bill_state <> 'no'", (), "delle altre bollette")]
+        nomi = r"bollett|utenz|fattur"
+    for where, args, perche in passi:
+        r = piu_usata(where, args)
+        if r:
+            sicura = r[0]["n"] >= 2 and (len(r) == 1 or r[0]["n"] >= 3 * r[1]["n"])
+            return {"family_id": r[0]["family_id"], "family": r[0]["name"], "sicura": sicura,
+                    "perche": f"è la famiglia {perche}"}
+    for f in c.execute("SELECT id, name FROM families ORDER BY id").fetchall():
+        if re.search(nomi, f["name"], re.I):
+            return {"family_id": f["id"], "family": f["name"], "sicura": False,
+                    "perche": "è " + ("una polizza" if polizza else "una bolletta") + " e questa famiglia sembra quella giusta"}
+    return None
 
 
 def applica_proposta(c, doc_id: int, p: dict) -> None:
@@ -1357,10 +1562,88 @@ def controlla_avvisi(imp: dict | None = None) -> int:
                     c.execute("""INSERT INTO notif_pay (doc_id, due, step) VALUES (%s,%s,%s)
                                  ON CONFLICT DO NOTHING""", (r["id"], r["pay_due"], p))
             inviati += 1
+        # v3.4.7/v3.5: addebiti automatici, alla data in cui escono davvero i soldi e per conto (giroconto)
+        add = addebiti_previsti(c, date.today(), date.today() + timedelta(days=3), fz) \
+            if fz["bollette"] or fz["uscite"] or fz["spese_carta"] else []
+        for r in add:
+            g = r["giorni"]
+            ora = 103 if g > 1 else 101 if g == 1 else 100
+            if r["tipo"] == "bolletta":
+                gia = c.execute("SELECT 1 FROM notif_pay WHERE doc_id=%s AND due=%s AND step BETWEEN 100 AND %s",
+                                (r["id"], r["uscita"], ora)).fetchone()
+            else:  # v3.6: uscite che si ripetono e spese delle carte
+                gia = c.execute("SELECT 1 FROM notif_out WHERE chiave=%s AND due=%s AND step BETWEEN 100 AND %s",
+                                (r["chiave"], r["uscita"], ora)).fetchone()
+            if gia:
+                continue
+            stessi = [x for x in add if x["uscita"] == r["uscita"] and x["conto_id"] == r["conto_id"]]
+            tot_g = sum(float(x["amount"] or 0) for x in stessi)
+            soldi = f" - {r['amount']:.2f} €".replace(".", ",") if r["amount"] is not None else ""
+            dove = "" if r["conto"] == "Conto non indicato" else f" da {r['conto']}"
+            tot = (f" In tutto quel giorno{dove}: {tot_g:.2f} € ({len(stessi)} uscite).".replace(".", ",", 1)
+                   if len(stessi) > 1 else "")
+            via = f", con {r['via']}" if r["via"] else ""
+            cosa = "Addebito" if r["tipo"] == "bolletta" else "Uscita"
+            t = (f"{cosa}{dove} tra {g} giorni" if g > 1 else f"{cosa}{dove} domani" if g == 1
+                 else f"{cosa}{dove} oggi")
+            try:
+                ntfy_invia(imp, t, f"{r['title']}{soldi} (il {r['uscita']:%d/%m/%Y}{via}).{tot}",
+                           f"{imp['ntfy_url'].rstrip('/')}/{'uscite' if fz['conti'] else 'scadenze#addebiti'}",
+                           urgente=g <= 1)
+            except Exception:
+                continue
+            for p in (103, 101, 100):
+                if p >= ora:
+                    if r["tipo"] == "bolletta":
+                        c.execute("""INSERT INTO notif_pay (doc_id, due, step) VALUES (%s,%s,%s)
+                                     ON CONFLICT DO NOTHING""", (r["id"], r["uscita"], p))
+                    else:
+                        c.execute("""INSERT INTO notif_out (chiave, due, step) VALUES (%s,%s,%s)
+                                     ON CONFLICT DO NOTHING""", (r["chiave"], r["uscita"], p))
+            inviati += 1
+        # v3.6: ultimo giorno per la disdetta (15 e 3 giorni prima)
+        for r in disdette_vicine(c):
+            passo = 3 if r["giorni"] <= 3 else 15
+            ch = f"dis{r['id']}"
+            if c.execute("SELECT 1 FROM notif_out WHERE chiave=%s AND due=%s AND step<=%s",
+                         (ch, r["entro"], passo)).fetchone():
+                continue
+            try:
+                ntfy_invia(imp, "Disdetta: ultimi giorni" if passo == 3 else "Disdetta tra poco",
+                           f"{r['title']}: per non rinnovare va disdetto entro il {r['entro']:%d/%m/%Y} "
+                           f"(scade il {r['expiry']:%d/%m/%Y}).", f"{imp['ntfy_url'].rstrip('/')}/doc/{r['id']}",
+                           urgente=passo == 3)
+            except Exception:
+                continue
+            for p in (15, 3):
+                if p >= passo:
+                    c.execute("INSERT INTO notif_out (chiave, due, step) VALUES (%s,%s,%s) ON CONFLICT DO NOTHING",
+                              (ch, r["entro"], p))
+            inviati += 1
+        # v3.7: fine della garanzia (30 e 7 giorni prima)
+        for r in (garanzie_vicine(c) if fz["garanzie"] else []):
+            passo = 7 if r["giorni"] <= 7 else 30
+            ch = f"gar{r['id']}"
+            if c.execute("SELECT 1 FROM notif_out WHERE chiave=%s AND due=%s AND step<=%s",
+                         (ch, r["warranty_until"], passo)).fetchone():
+                continue
+            cosa = r["warranty_item"] or r["title"]
+            try:
+                ntfy_invia(imp, "Garanzia agli sgoccioli" if passo == 7 else "Garanzia in scadenza",
+                           f"{cosa}: la garanzia finisce il {r['warranty_until']:%d/%m/%Y}. Se qualcosa non va, "
+                           f"segnalalo prima.", f"{imp['ntfy_url'].rstrip('/')}/doc/{r['id']}")
+            except Exception:
+                continue
+            for p in (30, 7):
+                if p >= passo:
+                    c.execute("INSERT INTO notif_out (chiave, due, step) VALUES (%s,%s,%s) ON CONFLICT DO NOTHING",
+                              (ch, r["warranty_until"], p))
+            inviati += 1
         # v3.2: scadenze ricorrenti
         for r in ([] if not fz["ricorrenti"] else c.execute("""SELECT id, title, next_date, remind_days, (next_date - CURRENT_DATE) AS giorni
-                              FROM recurring WHERE next_date - remind_days <= CURRENT_DATE
-                                    AND next_date >= CURRENT_DATE - 30""").fetchall()):
+                              FROM recurring WHERE NOT closed AND (kind <> 'manut' OR %s)
+                                    AND next_date - remind_days <= CURRENT_DATE
+                                    AND next_date >= CURRENT_DATE - 30""", (fz["manutenzioni"],)).fetchall()):
             g = r["giorni"]
             passi = _passi(r["remind_days"]) if g >= 0 else [-1]
             ora = min([p for p in passi if g <= p] or [-1]) if g >= 0 else -1
@@ -1474,7 +1757,7 @@ def check_pw(pw: str, salvata: str) -> bool:
 def ruolo_richiesto(metodo: str, path: str) -> str:
     """Il ruolo minimo che serve per aprire una pagina o fare un'azione."""
     if path.startswith(("/utenti", "/avvisi", "/posta", "/famiglie", "/manutenzione", "/stato", "/arrivo",
-                        "/funzioni", "/bollette",
+                        "/funzioni", "/bollette", "/impostazioni",
                         "/calendario/rigenera", "/classifica")):
         return "admin"
     if re.search(r"/purge$|/versione/\d+/elimina$|^/cestino/svuota", path):
@@ -1711,6 +1994,34 @@ def parse_data(s: str) -> date | None:
         return None
 
 
+def data_relativa(s: str, base: date | None = None) -> date | None:
+    """v3.6: una data scritta come «2027-05-13», «13/05/2027» o «tra 18 mesi», «tra 2 anni», «tra 10 giorni»."""
+    s = (s or "").strip().lower()
+    d = parse_data(s)
+    if d:
+        return d
+    m = re.fullmatch(r"(\d{1,2})[/.-](\d{1,2})[/.-](\d{2,4})", s)
+    if m:
+        a = int(m.group(3)) + (2000 if len(m.group(3)) == 2 else 0)
+        try:
+            return date(a, int(m.group(2)), int(m.group(1)))
+        except ValueError:
+            return None
+    m = re.fullmatch(r"(?:tra|fra)?\s*(\d{1,3}|un|una|uno)\s+(giorn[oi]|settiman[ae]|mes[ei]|ann[oi])", s)
+    if not m:
+        return None
+    n = 1 if m.group(1) in ("un", "una", "uno") else int(m.group(1))
+    base = base or date.today()
+    u = m.group(2)
+    if u.startswith("gior"):
+        return base + timedelta(days=n)
+    if u.startswith("sett"):
+        return base + timedelta(weeks=n)
+    if u.startswith("mes"):
+        return piu_mesi(base, n)
+    return piu_mesi(base, 12 * n)
+
+
 def pulisci_etichette(testo: str) -> list[str]:
     viste, nomi = set(), []
     for parte in re.split(r"[,;\n]+", testo or ""):
@@ -1881,16 +2192,29 @@ def ctx(request: Request, **extra) -> dict:
                      AND expiry - remind_days <= CURRENT_DATE
                ORDER BY expiry LIMIT 50""").fetchall()
         n_cestino = c.execute("SELECT count(*) AS n FROM documents WHERE deleted_at IS NOT NULL").fetchone()["n"]
+        disdette = disdette_vicine(c)
+        garanzie_n = garanzie_vicine(c) if (getattr(request.state, "fz", None) or {}).get("garanzie", True) else []
         ric = c.execute(
-            """SELECT id, title, next_date AS expiry, (next_date - CURRENT_DATE) AS giorni FROM recurring
-               WHERE next_date - remind_days <= CURRENT_DATE ORDER BY next_date""").fetchall()
+            """SELECT id, title, kind, next_date AS expiry, (next_date - CURRENT_DATE) AS giorni FROM recurring
+               WHERE NOT closed AND next_date - remind_days <= CURRENT_DATE ORDER BY next_date""").fetchall()
         fz = getattr(request.state, "fz", None) or funzioni_leggi(c)
+        if not fz["manutenzioni"]:
+            ric = [r for r in ric if r["kind"] != "manut"]
+        if not fz["garanzie"]:
+            garanzie_n = []
         pag = c.execute(
-            """SELECT id, title, pay_due, amount, (pay_due - CURRENT_DATE) AS giorni FROM documents
-               WHERE deleted_at IS NULL AND NOT paid AND NOT autopay AND pay_due IS NOT NULL
+            """SELECT id, title, pay_due, amount, autopay, (pay_due - CURRENT_DATE) AS giorni FROM documents
+               WHERE deleted_at IS NULL AND NOT paid AND pay_due IS NOT NULL AND NOT autopay
                      AND bill_state NOT IN ('verifica','doppione','no')
-                     AND pay_due <= CURRENT_DATE + 7 AND pay_due >= CURRENT_DATE - 60
+               AND pay_due <= CURRENT_DATE + 7 AND pay_due >= CURRENT_DATE - 60
                ORDER BY pay_due""").fetchall() if fz["bollette"] else []
+        n_uscite, tot_giorni = 0, []
+        if fz["bollette"] or fz["uscite"] or fz["spese_carta"]:  # v3.5/v3.6: le uscite alla data in cui escono i soldi
+            prossime = addebiti_previsti(c, date.today(), date.today() + timedelta(days=3), fz)
+            n_uscite = len(prossime)
+            tot_giorni = [g for g in raggruppa_uscite(prossime)[0] if len(g["voci"]) > 1 and g["conto"] != "Conto non indicato"]
+            pag = sorted(pag + [{**x, "autopay": True, "pay_due": x["uscita"]} for x in prossime],
+                         key=lambda x: x["pay_due"])
         if not fz["ricorrenti"]:
             ric = []
         da_scaricare = c.execute("""SELECT id, title, extra->>'link_area' AS link FROM documents
@@ -1899,13 +2223,26 @@ def ctx(request: Request, **extra) -> dict:
         n_verifica = c.execute("""SELECT count(*) AS n FROM documents WHERE deleted_at IS NULL
                                   AND bill_state IN ('verifica','doppione')""").fetchone()["n"] if fz["bollette"] else 0
         r_es = c.execute("SELECT value FROM settings WHERE key='esempi_ids'").fetchone()
+    n_manut = len([r for r in ric if r["kind"] == "manut"])
     u = getattr(request.state, "utente", None)
     liv = RUOLI.get(u["role"], 0) if u else 0
     return {"famiglie": famiglie, "tags": tags, "in_scadenza": scad, "ric_scadenza": ric, "pag_scadenza": pag,
-            "scadenze_n": len(scad) + len(ric) + len(pag) + len(da_scaricare), "utente": u, "puo_scrivere": liv >= 2,
+            "disdette": disdette, "garanzie_in_scadenza": garanzie_n, "n_garanzie": len(garanzie_n),
+            "scadenze_n": len(scad) + len(disdette) + len(ric) - n_manut + len(pag) - n_uscite + len(da_scaricare),
+            "n_manut": n_manut, "n_uscite": n_uscite, "oggi": date.today(), "tot_giorni": tot_giorni, "utente": u, "puo_scrivere": liv >= 2,
             "stato_allarme": liv >= 3 and stato_in_breve() == "errore",
             "e_admin": liv >= 3, "n_cestino": n_cestino, "esempi": bool(r_es and r_es["value"]),
             "fz": fz, "n_verifica": n_verifica, "da_scaricare": da_scaricare, **extra}
+
+
+def disdette_vicine(c, entro: int = 15) -> list:
+    """v3.6: contratti e polizze con preavviso di disdetta: l'ultimo giorno utile è vicino."""
+    return c.execute(
+        """SELECT id, title, expiry, notice_days, (expiry - notice_days) AS entro,
+                  (expiry - notice_days - CURRENT_DATE) AS giorni FROM documents
+           WHERE deleted_at IS NULL AND notice_days IS NOT NULL AND expiry IS NOT NULL AND NOT expiry_off
+                 AND expiry - notice_days - %s <= CURRENT_DATE AND expiry - notice_days >= CURRENT_DATE
+           ORDER BY expiry - notice_days""", (entro,)).fetchall()
 
 
 def tipo_icona(mime: str) -> str:
@@ -2047,9 +2384,38 @@ def dettaglio(request: Request, doc_id: int, msg: str = ""):
             """SELECT coalesce(string_agg(t.name, ', ' ORDER BY lower(t.name)), '') AS s
                FROM doc_tags dt JOIN tags t ON t.id=dt.tag_id WHERE dt.doc_id=%s""",
             (doc_id,)).fetchone()["s"]
+        fz = funzioni_leggi(c)
+        scelte = scelte_collegamenti(c, fz)
+        contatto, uscita = None, None
+        if fz["rubrica"] and doc["supplier"]:
+            contatto = c.execute("""SELECT * FROM contacts WHERE lower(name)=lower(%s)
+                                    OR (length(name) >= 4 AND lower(%s) LIKE '%%' || lower(name) || '%%')
+                                    ORDER BY length(name) DESC LIMIT 1""", (doc["supplier"], doc["supplier"])).fetchone()
+        if fz["conti"] and doc["pay_due"] and doc["autopay"] and not doc["paid"]:
+            cn = c.execute("SELECT * FROM accounts WHERE id=%s", (doc["account_id"],)).fetchone() if doc["account_id"] else None
+            q, da = data_uscita(doc["pay_due"], cn)
+            dc = c.execute("SELECT * FROM accounts WHERE id=%s", (da,)).fetchone() if da else None
+            uscita = {"data": q, "conto": nome_conto(dc), "via": nome_conto(cn) if cn and dc and cn["id"] != dc["id"] else ""}
+        rate_out = None
+        if fz["uscite"] and (doc["extra"] or {}).get("rate_out"):
+            rate_out = c.execute("SELECT * FROM outflows WHERE id=%s", (doc["extra"]["rate_out"],)).fetchone()
+    disdetta = (doc["expiry"] - timedelta(days=doc["notice_days"])) if doc["expiry"] and doc["notice_days"] else None
+    gar = None
+    if fz["garanzie"]:
+        gar = {"proposta": proponi_garanzia(doc), "scontrino": None, "recenti": []}
+        with pool.connection() as c:
+            gar["recenti"] = c.execute("""SELECT id, title FROM documents WHERE deleted_at IS NULL AND id<>%s
+                                          ORDER BY id DESC LIMIT 40""", (doc_id,)).fetchall()
+            if doc["warranty_doc"]:
+                gar["scontrino"] = c.execute("SELECT id, title FROM documents WHERE id=%s AND deleted_at IS NULL",
+                                             (doc["warranty_doc"],)).fetchone()
+    p730 = None
+    if fz["cartella730"]:
+        anno_p = (doc["doc_date"] or date.today()).year
+        p730 = {"anno": doc["tax_year"] or anno_p, "tipo": doc["tax_kind"] or tipo_730_proposto(doc) or "altro"}
     return templates.TemplateResponse(request, "doc.html", ctx(
-        request, doc=doc, collegati=collegati, msg=msg, etichette_doc=etichette_doc, versioni=versioni,
-        sel=str(doc["family_id"] or "")))
+        request, rate_out=rate_out, disdetta=disdetta, gar=gar, p730=p730, tipi_730=TIPI_730, doc=doc, collegati=collegati, msg=msg, etichette_doc=etichette_doc, versioni=versioni,
+        contatto=contatto, uscita=uscita, **scelte, sel=str(doc["family_id"] or "")))
 
 
 @app.post("/doc/{doc_id}")
@@ -2070,13 +2436,24 @@ async def salva_doc(request: Request, doc_id: int):
     pagare = parse_data(str(form.get("pay_due", "")))
     with pool.connection() as c:
         if "amount" in form:  # il riquadro «Pagamento» c'è solo se la funzione Bollette è accesa
+            fz = funzioni_leggi(c)
             c.execute("""UPDATE documents SET amount=%s, pay_due=%s, paid=%s, autopay=%s, pay_auto=FALSE WHERE id=%s""",
-                      (importo, pagare, form.get("paid") is not None, form.get("autopay") is not None, doc_id))
+                      (importo, pagare, form.get("paid") is not None, _autopay_dal_form(c, form, doc_id, fz), doc_id))
             v = _valori_bolletta(form)
             c.execute("""UPDATE documents SET supplier=%s, invoice_no=%s, customer_code=%s, issue_date=%s,
                                 supply_addr=%s, pod=%s, pdr=%s WHERE id=%s""",
                       (v["supplier"], v["invoice_no"], v["customer_code"], v["issue_date"], v["supply_addr"],
                        v["pod"], v["pdr"], doc_id))
+            collegamenti_dal_form(c, form, doc_id, fz)
+        if "warranty_until" in form:  # v3.7: garanzia
+            wu = data_relativa(str(form.get("warranty_until", "")))
+            c.execute("UPDATE documents SET warranty_until=%s, warranty_item=%s, warranty_doc=%s WHERE id=%s",
+                      (wu, str(form.get("warranty_item", ""))[:200] if wu else "",
+                       _id_o_none(form.get("warranty_doc")) if wu else None, doc_id))
+        if "notice_days" in form:  # v3.6: preavviso di disdetta
+            nd = str(form.get("notice_days", ""))
+            c.execute("UPDATE documents SET notice_days=%s WHERE id=%s",
+                      (int(nd) if nd.isdigit() and 0 < int(nd) <= 365 else None, doc_id))
         defcampi = []
         if fam_id:
             r = c.execute("SELECT fields FROM families WHERE id=%s", (fam_id,)).fetchone()
@@ -2774,6 +3151,9 @@ RICORRENZE_TIPO = [("Bollo auto", 12), ("Revisione auto", 24), ("Assicurazione a
                    ("Tagliando auto", 12), ("ISEE", 12), ("Dichiarazione dei redditi (730)", 12),
                    ("Controllo caldaia", 12), ("Canone TV", 12), ("Abbonamento trasporti", 12),
                    ("Visita dal dentista", 6)]
+MANUT_TIPO = [("Pulizia caldaia", 12), ("Controllo fumi caldaia", 24), ("Pulizia condizionatori", 12),
+              ("Revisione estintori", 6), ("Pulizia canna fumaria", 12), ("Cambio filtri depuratore", 6),
+              ("Controllo impianto elettrico", 60), ("Spurgo fossa biologica", 24), ("Potatura giardino", 12)]
 OGNI_MESI = {1: "ogni mese", 2: "ogni 2 mesi", 3: "ogni 3 mesi", 4: "ogni 4 mesi", 6: "ogni 6 mesi", 12: "ogni anno",
              24: "ogni 2 anni", 36: "ogni 3 anni", 48: "ogni 4 anni", 60: "ogni 5 anni", 120: "ogni 10 anni",
              0: "una volta sola"}
@@ -2796,6 +3176,7 @@ def token_calendario(c) -> str:
 
 @app.get("/scadenze")
 def scadenze(request: Request, msg: str = "", modifica: int = 0):
+    fz = funzioni_leggi_req(request)
     with pool.connection() as c:
         righe = c.execute(
             """SELECT d.id, d.title, d.expiry, d.remind_days, d.expiry_off, d.expiry_auto,
@@ -2804,12 +3185,17 @@ def scadenze(request: Request, msg: str = "", modifica: int = 0):
                WHERE d.expiry IS NOT NULL AND d.deleted_at IS NULL
                ORDER BY d.expiry_off, d.expiry""").fetchall()
         ricorrenti = c.execute(
-            """SELECT *, (next_date - CURRENT_DATE) AS giorni FROM recurring ORDER BY next_date""").fetchall()
+            """SELECT *, (next_date - CURRENT_DATE) AS giorni FROM recurring WHERE NOT closed ORDER BY next_date""").fetchall()
         bollette = c.execute(
             """SELECT id, title, pay_due, amount, autopay, pay_auto, (pay_due - CURRENT_DATE) AS giorni FROM documents
                WHERE deleted_at IS NULL AND NOT paid AND pay_due IS NOT NULL
                      AND bill_state NOT IN ('verifica','doppione','no')
                      AND pay_due >= CURRENT_DATE - 365 ORDER BY autopay, pay_due""").fetchall()
+        solo_b = {**fz, "uscite": False, "spese_carta": False}
+        addebiti_giorni, addebiti_30, addebiti_conti = raggruppa_uscite(
+            addebiti_previsti(c, date.today(), date.today() + timedelta(days=120), solo_b) if fz["bollette"] else [])
+        if fz["manutenzioni"]:
+            ricorrenti = [r for r in ricorrenti if r["kind"] != "manut"]
         token = token_calendario(c)
     for r in righe:
         if r["expiry_off"]:
@@ -2835,18 +3221,35 @@ def scadenze(request: Request, msg: str = "", modifica: int = 0):
         pass
     mod = next((r for r in ricorrenti if r["id"] == modifica), None)
     return templates.TemplateResponse(request, "scadenze.html", ctx(
-        request, righe=righe, ricorrenti=ricorrenti, bollette=bollette, msg=msg, sel="s", tipi=RICORRENZE_TIPO, ogni=OGNI_MESI,
+        request, righe=righe, ricorrenti=ricorrenti, bollette=bollette, addebiti_giorni=addebiti_giorni, addebiti_30=addebiti_30,
+        addebiti_conti=addebiti_conti, msg=msg, sel="s", tipi=RICORRENZE_TIPO, ogni=OGNI_MESI,
         cal_url=cal_url, cal_webcal=cal_webcal, cal_qr=qr, mod=mod, oggi=date.today()))
 
 
 @app.post("/doc/{doc_id}/rate")
-def doc_rate(doc_id: int):
-    """v3.4.4: dalla polizza a rate crea la «scadenza che si ripete» per le rate."""
+async def doc_rate(doc_id: int, request: Request):
+    """v3.4.4: dalla polizza a rate crea la «scadenza che si ripete» per le rate.
+    v3.6: con «Uscite che si ripetono» accesa le rate diventano un'uscita dal conto scelto."""
+    form = await request.form()
+    fz = funzioni_leggi_req(request)
     with pool.connection() as c:
-        d = c.execute("SELECT id, title, extra FROM documents WHERE id=%s AND deleted_at IS NULL", (doc_id,)).fetchone()
+        d = c.execute("SELECT id, title, extra, expiry FROM documents WHERE id=%s AND deleted_at IS NULL", (doc_id,)).fetchone()
         x = (d or {}).get("extra") or {}
         if not d or not x.get("rata") or not x.get("fraz") or int(x["fraz"]) >= 12:
             return RedirectResponse(f"/doc/{doc_id}?msg=Non ho trovato le rate in questo documento", status_code=303)
+        if fz["uscite"]:
+            if x.get("rate_out") and c.execute("SELECT 1 FROM outflows WHERE id=%s", (x["rate_out"],)).fetchone():
+                return RedirectResponse("/uscite#ripetono", status_code=303)
+            cosa = f"auto {x['targa']}" if x.get("targa") else (f"n. {x['polizza']}" if x.get("polizza") else d["title"])
+            oid = c.execute("""INSERT INTO outflows (name, category, amount, months, next_date, account_id, doc_id, notes)
+                               VALUES (%s,'Assicurazione',%s,%s,%s,%s,%s,%s) RETURNING id""",
+                            (f"Rata polizza {cosa}"[:200], x.get("rata_importo"), int(x["fraz"]),
+                             date.fromisoformat(x["rata"]), _id_o_none(form.get("account_id")), doc_id,
+                             f"Dal documento «{d['title']}»."[:500])).fetchone()["id"]
+            c.execute("UPDATE documents SET extra = extra || %s::jsonb WHERE id=%s", (json.dumps({"rate_out": oid}), doc_id))
+            return RedirectResponse("/uscite?" + urlencode({"msg": "Rate della polizza messe tra le uscite: avvisi 3 giorni "
+                                                           "prima, il giorno prima e il giorno stesso."}) + "#ripetono",
+                                    status_code=303)
         if x.get("rate_rec") and c.execute("SELECT 1 FROM recurring WHERE id=%s", (x["rate_rec"],)).fetchone():
             return RedirectResponse("/scadenze#ricorrenti", status_code=303)
         cosa = f"auto {x['targa']}" if x.get("targa") else (f"n. {x['polizza']}" if x.get("polizza") else d["title"])
@@ -2863,55 +3266,598 @@ def doc_rate(doc_id: int):
                             + "#ricorrenti", status_code=303)
 
 
+def _id_o_none(v) -> int | None:
+    v = str(v or "")
+    return int(v) if v.isdigit() else None
+
+
+def euro(v) -> float | None:
+    """«1.234,50», «1234.5», «€ 80» → numero; vuoto o sbagliato → None."""
+    t = str(v or "").replace("€", "").replace("EUR", "").strip().replace(" ", "")
+    if not t:
+        return None
+    if "," in t:
+        t = t.replace(".", "").replace(",", ".")
+    try:
+        n = round(float(t), 2)
+    except ValueError:
+        return None
+    return n if 0 <= n < 10_000_000 else None
+
+
+def mesi_dal_form(form, campo: str = "months", altro: str = "months_n", base: int = 12) -> int:
+    """v3.6: frequenze libere: le voci del menu o «ogni N mesi» scritto a mano (fino a 20 anni)."""
+    try:
+        mesi = int(form.get(campo, base))
+    except ValueError:
+        mesi = base
+    if mesi == -1:
+        try:
+            mesi = int(str(form.get(altro, "")).strip())
+        except ValueError:
+            mesi = base
+    return mesi if 0 <= mesi <= 240 else base
+
+
 @app.post("/ricorrenze")
 async def ricorrenza_salva(request: Request):
     form = await request.form()
     titolo = str(form.get("title", "")).strip()[:200]
-    quando = parse_data(str(form.get("next_date", "")))
+    quando = data_relativa(str(form.get("quando", "") or "")) or parse_data(str(form.get("next_date", "")))
+    mesi = mesi_dal_form(form)
     try:
-        mesi = int(form.get("months", 12))
         giorni = int(form.get("remind_days", 30))
     except ValueError:
-        mesi, giorni = 12, 30
-    mesi = mesi if mesi in OGNI_MESI else 12
+        giorni = 30
     giorni = giorni if giorni in (1, 7, 15, 30, 60, 90) else 30
+    tipo = "manut" if form.get("kind") == "manut" else ""
+    torna = "/manutenzioni" if tipo == "manut" else "/scadenze"
     if not titolo or not quando:
-        return RedirectResponse("/scadenze?" + urlencode({"msg": "Scrivi cosa scade e la data."}), status_code=303)
+        return RedirectResponse(torna + "?" + urlencode({"msg": "Scrivi cosa scade e la data (anche «tra 18 mesi»)."}),
+                                status_code=303)
+    casa, chi = _id_o_none(form.get("house_id")), _id_o_none(form.get("contact_id"))
     rid = str(form.get("id", ""))
+    note = str(form.get("notes", ""))[:500]
     with pool.connection() as c:
         if rid.isdigit():
-            c.execute("""UPDATE recurring SET title=%s, next_date=%s, months=%s, remind_days=%s, notes=%s
-                         WHERE id=%s""", (titolo, quando, mesi, giorni, str(form.get("notes", ""))[:500], int(rid)))
+            c.execute("""UPDATE recurring SET title=%s, next_date=%s, months=%s, remind_days=%s, notes=%s, kind=%s,
+                                house_id=%s, contact_id=%s WHERE id=%s""",
+                      (titolo, quando, mesi, giorni, note, tipo, casa, chi, int(rid)))
         else:
-            c.execute("""INSERT INTO recurring (title, next_date, months, remind_days, notes)
-                         VALUES (%s,%s,%s,%s,%s)""", (titolo, quando, mesi, giorni, str(form.get("notes", ""))[:500]))
-    return RedirectResponse("/scadenze?" + urlencode({"msg": f"Scadenza «{titolo}» salvata."}) + "#ricorrenti",
-                            status_code=303)
+            c.execute("""INSERT INTO recurring (title, next_date, months, remind_days, notes, kind, house_id, contact_id)
+                         VALUES (%s,%s,%s,%s,%s,%s,%s,%s)""", (titolo, quando, mesi, giorni, note, tipo, casa, chi))
+    return RedirectResponse(torna + "?" + urlencode({"msg": f"«{titolo}» salvata: prossima volta il {quando:%d/%m/%Y}."})
+                            + ("" if tipo else "#ricorrenti"), status_code=303)
 
 
 @app.post("/ricorrenze/{rid}/fatto")
-def ricorrenza_fatta(rid: int):
+async def ricorrenza_fatta(rid: int, request: Request):
+    form = await request.form()
     with pool.connection() as c:
         r = c.execute("SELECT * FROM recurring WHERE id=%s", (rid,)).fetchone()
         if not r:
             return RedirectResponse("/scadenze", status_code=303)
+        torna = "/manutenzioni" if r["kind"] == "manut" else "/scadenze"
+        fatto_il = data_relativa(str(form.get("done_on", ""))) or date.today()
+        if r["kind"] == "manut" or form.get("storico"):  # v3.6: lo storico degli interventi
+            costo = euro(form.get("cost"))
+            c.execute("""INSERT INTO rec_done (rec_id, done_on, contact_id, cost, doc_id, notes)
+                         VALUES (%s,%s,%s,%s,%s,%s)""",
+                      (rid, fatto_il, _id_o_none(form.get("contact_id")) or r["contact_id"], costo,
+                       _id_o_none(form.get("doc_id")), str(form.get("notes", ""))[:500]))
         if r["months"] == 0:
-            c.execute("DELETE FROM recurring WHERE id=%s", (rid,))
-            msg = f"«{r['title']}» fatta e tolta dall'elenco."
+            if r["kind"] == "manut":
+                c.execute("UPDATE recurring SET next_date=%s, closed=TRUE WHERE id=%s", (fatto_il, rid))
+                msg = f"«{r['title']}» fatta. Resta nello storico: non si ripete."
+            else:
+                c.execute("DELETE FROM recurring WHERE id=%s", (rid,))
+                msg = f"«{r['title']}» fatta e tolta dall'elenco."
         else:
-            prossima = piu_mesi(r["next_date"], r["months"])
+            # la prossima volta si conta da quando è stata fatta davvero (caldaia pulita in ritardo → un anno da allora)
+            partenza = fatto_il if r["kind"] == "manut" else r["next_date"]
+            prossima = piu_mesi(partenza, r["months"])
             while prossima < date.today():
                 prossima = piu_mesi(prossima, r["months"])
             c.execute("UPDATE recurring SET next_date=%s WHERE id=%s", (prossima, rid))
             msg = f"«{r['title']}» fatta: la prossima volta è il {prossima:%d/%m/%Y}."
-    return RedirectResponse("/scadenze?" + urlencode({"msg": msg}) + "#ricorrenti", status_code=303)
+    return RedirectResponse(torna + "?" + urlencode({"msg": msg}) + ("" if torna == "/manutenzioni" else "#ricorrenti"),
+                            status_code=303)
 
 
 @app.post("/ricorrenze/{rid}/elimina")
 def ricorrenza_elimina(rid: int):
     with pool.connection() as c:
-        c.execute("DELETE FROM recurring WHERE id=%s", (rid,))
+        r = c.execute("DELETE FROM recurring WHERE id=%s RETURNING kind", (rid,)).fetchone()
+    if r and r["kind"] == "manut":
+        return RedirectResponse("/manutenzioni?msg=Manutenzione+eliminata", status_code=303)
     return RedirectResponse("/scadenze?msg=Scadenza+eliminata#ricorrenti", status_code=303)
+
+
+# ---------------------------------------------------------------- v3.7: garanzie
+def garanzie_vicine(c, entro: int = 30) -> list:
+    return c.execute(
+        """SELECT id, title, warranty_until, warranty_item, (warranty_until - CURRENT_DATE) AS giorni FROM documents
+           WHERE deleted_at IS NULL AND warranty_until IS NOT NULL
+                 AND warranty_until BETWEEN CURRENT_DATE AND CURRENT_DATE + %s ORDER BY warranty_until""",
+        (entro,)).fetchall()
+
+
+@app.get("/garanzie")
+def garanzie(request: Request, msg: str = "", tutte: int = 0):
+    with pool.connection() as c:
+        righe = c.execute(
+            """SELECT d.id, d.title, d.warranty_until, d.warranty_item, d.doc_date, d.amount, d.warranty_doc,
+                      s.title AS scontrino, (d.warranty_until - CURRENT_DATE) AS giorni
+               FROM documents d LEFT JOIN documents s ON s.id=d.warranty_doc AND s.deleted_at IS NULL
+               WHERE d.deleted_at IS NULL AND d.warranty_until IS NOT NULL """ +
+            ("" if tutte else "AND d.warranty_until >= CURRENT_DATE - 365 ") +
+            "ORDER BY d.warranty_until < CURRENT_DATE, d.warranty_until").fetchall()
+        n_scadute = c.execute("""SELECT count(*) AS n FROM documents WHERE deleted_at IS NULL
+                                 AND warranty_until < CURRENT_DATE - 365""").fetchone()["n"]
+    return templates.TemplateResponse(request, "garanzie.html", ctx(
+        request, righe=righe, tutte=tutte, n_vecchie=n_scadute, msg=msg, sel="gar"))
+
+
+def proponi_garanzia(doc) -> dict:
+    """Per uno scontrino o una fattura: data d'acquisto e fine dei 2 anni di garanzia legale per i consumatori."""
+    base = doc["doc_date"] or (doc["created_at"].date() if doc.get("created_at") else date.today())
+    return {"acquisto": base, "fine": piu_mesi(base, 24)}
+
+
+# ---------------------------------------------------------------- v3.7: cartella 730
+TIPI_730 = {"medica": "Spese mediche e farmacia", "scuola": "Scuola, università, mensa", "mutuo": "Interessi del mutuo",
+            "assicurazione": "Assicurazioni vita e infortuni", "casa": "Lavori in casa e bonus",
+            "sport": "Sport dei ragazzi", "veterinario": "Veterinario", "altro": "Altre spese"}
+_730_PAROLE = {"medica": r"farmaci|ticket|visita|medic|dentist|odontoiatr|ottic|occhial|analisi|referto|ospedal|fisioter",
+               "scuola": r"scuol|universit|mensa|tasse universitarie|asilo|retta",
+               "mutuo": r"mutuo|interessi passivi|piano di ammortamento",
+               "assicurazione": r"polizza vita|infortuni|assicurazione vita",
+               "casa": r"ristrutturaz|ecobonus|bonus mobili|caldaia|infissi|bonifico parlante",
+               "sport": r"palestra|piscina|associazione sportiva|iscrizione.*(calcio|nuoto|danza)",
+               "veterinario": r"veterinar"}
+
+
+def tipo_730_proposto(d) -> str:
+    t = f"{d['title']} {(d.get('famiglia') or '')} {(d.get('ocr_text') or '')[:3000]}".lower()
+    for k, rx in _730_PAROLE.items():
+        if re.search(rx, t):
+            return k
+    return ""
+
+
+@app.get("/730")
+def cartella_730(request: Request, msg: str = "", anno: int = 0):
+    oggi = date.today()
+    anno = anno or (oggi.year - 1 if oggi.month <= 9 else oggi.year)  # fino a settembre si prepara l'anno prima
+    with pool.connection() as c:
+        righe = c.execute(
+            """SELECT d.id, d.title, d.doc_date, d.tax_kind, d.tax_amount, d.amount, f.name AS famiglia
+               FROM documents d LEFT JOIN families f ON f.id=d.family_id
+               WHERE d.deleted_at IS NULL AND d.tax_year=%s ORDER BY d.tax_kind, d.doc_date NULLS LAST, d.id""",
+            (anno,)).fetchall()
+        anni = [r["a"] for r in c.execute("""SELECT DISTINCT tax_year AS a FROM documents WHERE tax_year IS NOT NULL
+                                             AND deleted_at IS NULL ORDER BY 1 DESC""").fetchall()]
+        candidati = c.execute(
+            """SELECT d.id, d.title, d.doc_date, d.amount, d.ocr_text, f.name AS famiglia FROM documents d
+               LEFT JOIN families f ON f.id=d.family_id
+               WHERE d.deleted_at IS NULL AND d.tax_year IS NULL
+                     AND (EXTRACT(YEAR FROM d.doc_date)=%s OR (d.doc_date IS NULL AND EXTRACT(YEAR FROM d.created_at)=%s))
+               ORDER BY d.doc_date NULLS LAST LIMIT 400""", (anno, anno)).fetchall()
+    proposte = []
+    for d in candidati:
+        k = tipo_730_proposto(d)
+        if k:
+            proposte.append({**d, "tipo": k})
+    gruppi = {}
+    for r in righe:
+        g = gruppi.setdefault(r["tax_kind"] or "altro", {"voci": [], "tot": 0.0})
+        g["voci"].append(r)
+        g["tot"] += float(r["tax_amount"] if r["tax_amount"] is not None else (r["amount"] or 0))
+    for a in (oggi.year, oggi.year - 1):
+        if a not in anni:
+            anni.append(a)
+    return templates.TemplateResponse(request, "cartella730.html", ctx(
+        request, anno=anno, anni=sorted(set(anni), reverse=True), gruppi=gruppi, tipi=TIPI_730,
+        totale=sum(g["tot"] for g in gruppi.values()), n=len(righe), proposte=proposte[:60], msg=msg, sel="730"))
+
+
+@app.post("/730/aggiungi")
+async def cartella_730_aggiungi(request: Request):
+    """Mette nella cartella 730 uno o più documenti (dalle proposte o dalla scheda del documento)."""
+    form = await request.form()
+    try:
+        anno = int(form.get("anno", 0))
+    except ValueError:
+        anno = 0
+    if not 2000 <= anno <= 2100:
+        return RedirectResponse("/730?msg=Anno+non+valido", status_code=303)
+    n = 0
+    with pool.connection() as c:
+        for v in form.getlist("ids"):
+            if not str(v).isdigit():
+                continue
+            k = str(form.get(f"tipo_{v}", form.get("tax_kind", "")))
+            k = k if k in TIPI_730 else "altro"
+            imp = euro(form.get(f"importo_{v}", form.get("tax_amount", "")))
+            c.execute("UPDATE documents SET tax_year=%s, tax_kind=%s, tax_amount=%s WHERE id=%s",
+                      (anno, k, imp, int(v)))
+            n += 1
+    torna = str(form.get("torna", ""))
+    if torna.startswith("/doc/"):
+        return RedirectResponse(torna + "?msg=Messo+nella+cartella+730", status_code=303)
+    return RedirectResponse(f"/730?anno={anno}&" + urlencode({"msg": f"{n} documenti messi nella cartella {anno}."}),
+                            status_code=303)
+
+
+@app.post("/730/togli/{doc_id}")
+def cartella_730_togli(doc_id: int, request: Request, anno: int = 0):
+    with pool.connection() as c:
+        c.execute("UPDATE documents SET tax_year=NULL, tax_kind='', tax_amount=NULL WHERE id=%s", (doc_id,))
+    return RedirectResponse(f"/730?anno={anno}&msg=Tolto+dalla+cartella", status_code=303)
+
+
+# ---------------------------------------------------------------- v3.7: «cosa serve per…»
+COSA_SERVE_MODELLI = [
+    ("Rinnovo carta d'identità", "Verifica sempre sul sito del tuo Comune: le richieste possono cambiare.", [
+        ("Carta d'identità vecchia (o denuncia di smarrimento)", "carta d'identità, carta identita, cie, denuncia"),
+        ("Tessera sanitaria (codice fiscale)", "tessera sanitaria, codice fiscale"),
+        ("Fototessera recente", "fototessera, foto tessera"),
+        ("Ricevuta del pagamento", "ricevuta cie, pagamento cie, ricevuta carta d'identità")]),
+    ("Passaporto", "Verifica sempre sul sito della Polizia di Stato: importi e moduli cambiano.", [
+        ("Documento d'identità valido", "carta d'identità, carta identita, cie"),
+        ("Passaporto vecchio (se c'è)", "passaporto"),
+        ("Due fototessere", "fototessera, foto tessera"),
+        ("Ricevuta del versamento", "versamento passaporto, bollettino passaporto, ricevuta passaporto"),
+        ("Contrassegno amministrativo", "contrassegno passaporto, contrassegno amministrativo")]),
+    ("Iscrizione a scuola", "Verifica sul sito della scuola o del Ministero.", [
+        ("Documento d'identità del genitore", "carta d'identità, carta identita, cie"),
+        ("Codice fiscale del figlio", "tessera sanitaria, codice fiscale"),
+        ("Certificato delle vaccinazioni", "vaccinazioni, vaccini, libretto vaccinale"),
+        ("ISEE (per mensa e trasporto)", "isee, dsu")]),
+    ("Dichiarazione dei redditi (730)", "Porta al CAF anche la cartella 730 dell'anno.", [
+        ("Documento d'identità", "carta d'identità, carta identita, cie"),
+        ("Tessera sanitaria", "tessera sanitaria, codice fiscale"),
+        ("Certificazione Unica (CU)", "certificazione unica, cu 20, modello cu"),
+        ("730 dell'anno prima", "730, dichiarazione dei redditi, modello redditi"),
+        ("Spese da detrarre (cartella 730)", "farmacia, scontrino parlante, spese mediche"),
+        ("Interessi del mutuo", "interessi passivi, mutuo"),
+        ("Contratto d'affitto (se in affitto)", "contratto di locazione, affitto")]),
+    ("Richiesta di mutuo", "La banca può chiedere altro: chiedi la loro lista.", [
+        ("Documento d'identità", "carta d'identità, carta identita, cie"),
+        ("Codice fiscale", "tessera sanitaria, codice fiscale"),
+        ("Ultime buste paga", "busta paga, cedolino"),
+        ("Certificazione Unica (CU) o 730", "certificazione unica, 730"),
+        ("Compromesso o proposta d'acquisto", "compromesso, preliminare, proposta d'acquisto"),
+        ("Atto di provenienza / visura", "atto, rogito, visura catastale, planimetria")]),
+    ("Pratica auto (passaggio o vendita)", "Verifica con l'agenzia o il PRA.", [
+        ("Documento d'identità", "carta d'identità, carta identita, cie"),
+        ("Carta di circolazione (libretto)", "carta di circolazione, libretto auto"),
+        ("Certificato di proprietà", "certificato di proprietà, cdp"),
+        ("Assicurazione", "polizza auto, rc auto, assicurazione"),
+        ("Ultima revisione", "revisione")]),
+]
+
+
+def cerca_per_parole(c, parole: str) -> list:
+    """Documenti che corrispondono ad almeno una parola chiave (titolo, famiglia, etichette, testo)."""
+    chiavi = [p.strip().lower() for p in parole.split(",") if len(p.strip()) >= 2][:12]
+    if not chiavi:
+        return []
+    cond, par = [], []
+    for k in chiavi:
+        like = f"%{k}%"
+        cond.append("""(lower(d.title) LIKE %s OR lower(coalesce(f.name,'')) LIKE %s
+                        OR EXISTS (SELECT 1 FROM doc_tags dt JOIN tags t ON t.id=dt.tag_id
+                                   WHERE dt.doc_id=d.id AND lower(t.name) LIKE %s))""")
+        par += [like, like, like]
+    return c.execute(
+        """SELECT d.id, d.title, d.expiry, d.expiry_off, (d.expiry - CURRENT_DATE) AS giorni FROM documents d
+           LEFT JOIN families f ON f.id=d.family_id WHERE d.deleted_at IS NULL AND (""" + " OR ".join(cond) +
+        ") ORDER BY d.expiry IS NULL, d.expiry DESC, d.id DESC LIMIT 5", par).fetchall()
+
+
+def modelli_cosa_serve(c) -> None:
+    if c.execute("SELECT 1 FROM settings WHERE key='cosa_serve_modelli'").fetchone():
+        return
+    for nome, note, voci in COSA_SERVE_MODELLI:
+        cid = c.execute("INSERT INTO checklists (name, notes) VALUES (%s,%s) RETURNING id", (nome, note)).fetchone()["id"]
+        for i, (lab, kw) in enumerate(voci):
+            c.execute("INSERT INTO checklist_items (checklist_id, pos, label, keywords) VALUES (%s,%s,%s,%s)",
+                      (cid, i, lab, kw))
+    imp_scrivi(c, cosa_serve_modelli="1")
+
+
+@app.get("/cosa-serve")
+def cosa_serve(request: Request, msg: str = "", lista: int = 0, modifica: int = 0):
+    with pool.connection() as c:
+        modelli_cosa_serve(c)
+        liste = c.execute("""SELECT l.id, l.name, (SELECT count(*) FROM checklist_items i WHERE i.checklist_id=l.id) AS n
+                             FROM checklists l ORDER BY lower(l.name)""").fetchall()
+        sc = next((x for x in liste if x["id"] == lista), None)
+        voci, testa = [], None
+        if sc:
+            testa = c.execute("SELECT * FROM checklists WHERE id=%s", (lista,)).fetchone()
+            for v in c.execute("""SELECT i.*, d.title AS doc_titolo, d.expiry AS doc_exp,
+                                         (d.expiry - CURRENT_DATE) AS doc_giorni
+                                  FROM checklist_items i LEFT JOIN documents d ON d.id=i.doc_id AND d.deleted_at IS NULL
+                                  WHERE i.checklist_id=%s ORDER BY i.pos, i.id""", (lista,)).fetchall():
+                trovati = [] if v["doc_titolo"] else cerca_per_parole(c, v["keywords"])
+                if v["doc_titolo"]:
+                    stato = "scaduto" if v["doc_exp"] and v["doc_giorni"] < 0 else "ok"
+                elif v["done"]:
+                    stato = "fatto"
+                elif trovati:
+                    validi = [t for t in trovati if not t["expiry"] or t["expiry_off"] or t["giorni"] >= 0]
+                    stato = "ok" if validi else "scaduto"
+                else:
+                    stato = "manca"
+                voci.append({**v, "trovati": trovati, "stato": stato})
+        recenti = c.execute("SELECT id, title FROM documents WHERE deleted_at IS NULL ORDER BY id DESC LIMIT 80").fetchall() \
+            if sc else []
+    pronti = sum(1 for v in voci if v["stato"] in ("ok", "fatto"))
+    return templates.TemplateResponse(request, "cosa_serve.html", ctx(
+        request, liste=liste, lista=testa, voci=voci, pronti=pronti, recenti=recenti, modifica=modifica,
+        msg=msg, sel="cs"))
+
+
+@app.post("/cosa-serve/salva")
+async def cosa_serve_salva(request: Request):
+    """Crea o modifica una lista: nome, note e una voce per riga («cosa serve | parole chiave»)."""
+    form = await request.form()
+    nome = str(form.get("name", "")).strip()[:200]
+    if not nome:
+        return RedirectResponse("/cosa-serve?msg=Scrivi+il+nome+della+lista", status_code=303)
+    righe = [r.strip() for r in str(form.get("voci", "")).splitlines() if r.strip()][:60]
+    with pool.connection() as c:
+        lid = _id_o_none(form.get("id"))
+        if lid:
+            c.execute("UPDATE checklists SET name=%s, notes=%s WHERE id=%s", (nome, str(form.get("notes", ""))[:500], lid))
+            vecchie = {v["label"]: v for v in c.execute("SELECT * FROM checklist_items WHERE checklist_id=%s", (lid,))}
+            c.execute("DELETE FROM checklist_items WHERE checklist_id=%s", (lid,))
+        else:
+            lid = c.execute("INSERT INTO checklists (name, notes) VALUES (%s,%s) RETURNING id",
+                            (nome, str(form.get("notes", ""))[:500])).fetchone()["id"]
+            vecchie = {}
+        for i, r in enumerate(righe):
+            lab, _, kw = r.partition("|")
+            lab = lab.strip()[:200]
+            kw = kw.strip()[:300] or lab.lower()
+            v = vecchie.get(lab)
+            c.execute("""INSERT INTO checklist_items (checklist_id, pos, label, keywords, doc_id, done)
+                         VALUES (%s,%s,%s,%s,%s,%s)""", (lid, i, lab, kw, v["doc_id"] if v else None,
+                                                         v["done"] if v else False))
+    return RedirectResponse(f"/cosa-serve?lista={lid}&msg=Lista+salvata", status_code=303)
+
+
+@app.post("/cosa-serve/voce/{vid}")
+async def cosa_serve_voce(vid: int, request: Request):
+    """Collega un documento a una voce, la segna fatta (es. «fototessera: ce l'ho») o la rimette da cercare."""
+    form = await request.form()
+    with pool.connection() as c:
+        v = c.execute("SELECT checklist_id FROM checklist_items WHERE id=%s", (vid,)).fetchone()
+        if not v:
+            return RedirectResponse("/cosa-serve", status_code=303)
+        az = form.get("azione")
+        if az == "collega":
+            c.execute("UPDATE checklist_items SET doc_id=%s WHERE id=%s", (_id_o_none(form.get("doc_id")), vid))
+        elif az == "fatto":
+            c.execute("UPDATE checklist_items SET done=TRUE WHERE id=%s", (vid,))
+        else:
+            c.execute("UPDATE checklist_items SET done=FALSE, doc_id=NULL WHERE id=%s", (vid,))
+    return RedirectResponse(f"/cosa-serve?lista={v['checklist_id']}#v{vid}", status_code=303)
+
+
+@app.post("/cosa-serve/{lid}/elimina")
+def cosa_serve_elimina(lid: int):
+    with pool.connection() as c:
+        c.execute("DELETE FROM checklists WHERE id=%s", (lid,))
+    return RedirectResponse("/cosa-serve?msg=Lista+eliminata", status_code=303)
+
+
+# ---------------------------------------------------------------- v3.7: scheda emergenza
+@app.get("/emergenza")
+def emergenza(request: Request, msg: str = "", modifica: int = 0, stampa: int = 0):
+    fz = funzioni_leggi_req(request)
+    with pool.connection() as c:
+        persone = c.execute(
+            """SELECT p.*, k.name AS medico, k.phone AS medico_tel FROM persons p
+               LEFT JOIN contacts k ON k.id=p.em_doctor ORDER BY p.id""").fetchall()
+        rubrica = c.execute("SELECT id, name, category, phone FROM contacts ORDER BY lower(name)").fetchall() \
+            if fz["rubrica"] else []
+        docs = {}
+        for p in persone:
+            docs[p["id"]] = c.execute(
+                """SELECT d.id, d.title, d.expiry FROM documents d LEFT JOIN families f ON f.id=d.family_id
+                   WHERE d.deleted_at IS NULL AND d.person_id=%s
+                         AND (lower(coalesce(f.name,'')) ~ 'identit|sanit|patente|passaport|salute'
+                              OR lower(d.title) ~ 'identit|sanitari|patente|passaport|allerg|esenzion')
+                   ORDER BY d.title LIMIT 8""", (p["id"],)).fetchall()
+    mod = next((p for p in persone if p["id"] == modifica), None)
+    return templates.TemplateResponse(request, "emergenza.html", ctx(
+        request, persone=persone, rubrica=rubrica, docs=docs, mod=mod, stampa=stampa,
+        schede=schede_casa(request), tipo="emergenza", msg=msg, sel="el-emergenza"))
+
+
+@app.post("/emergenza/salva")
+async def emergenza_salva(request: Request):
+    form = await request.form()
+    pid = _id_o_none(form.get("id"))
+    if not pid:
+        return RedirectResponse("/emergenza", status_code=303)
+    val = {k: str(form.get(k, ""))[:1000] for k in ("em_blood", "em_allergies", "em_meds", "em_contacts", "em_notes")}
+    with pool.connection() as c:
+        c.execute("""UPDATE persons SET em_blood=%s, em_allergies=%s, em_meds=%s, em_contacts=%s, em_notes=%s,
+                     em_doctor=%s, em_birth=%s WHERE id=%s""",
+                  (val["em_blood"][:20], val["em_allergies"], val["em_meds"], val["em_contacts"], val["em_notes"],
+                   _id_o_none(form.get("em_doctor")), data_relativa(str(form.get("em_birth", ""))), pid))
+    return RedirectResponse("/emergenza?msg=Scheda+salvata", status_code=303)
+
+
+# ---------------------------------------------------------------- v3.6: uscite per conto
+USCITE_TIPO = ["Mutuo", "Affitto", "Condominio", "Finanziamento", "Abbonamento", "Assicurazione", "Rata", "Tasse",
+               "Scuola", "Palestra", "Altro"]
+
+
+def modelli_tasse() -> list:
+    """v3.7: tasse che tornano ogni anno, da completare con l'importo (le date sono quelle abituali: controllale)."""
+    oggi = date.today()
+
+    def prossimo(m: int, g: int) -> date:
+        d = date(oggi.year, m, g)
+        return d if d >= oggi else date(oggi.year + 1, m, g)
+    return [("IMU - acconto", 12, prossimo(6, 16)), ("IMU - saldo", 12, prossimo(12, 16)),
+            ("TARI (rifiuti)", 12, None), ("Bollo auto", 12, None), ("Canone TV (se non è in bolletta)", 12, None)]
+
+
+@app.get("/uscite")
+def uscite(request: Request, msg: str = "", modifica: int = 0, giorni: int = 31):
+    fz = funzioni_leggi_req(request)
+    giorni = giorni if giorni in (31, 62, 92) else 31
+    with pool.connection() as c:
+        lista = addebiti_previsti(c, date.today(), date.today() + timedelta(days=giorni), fz)
+        conti = c.execute("""SELECT a.*, l.name AS collegato FROM accounts a LEFT JOIN accounts l ON l.id=a.linked_id
+                             ORDER BY a.kind <> 'conto', lower(a.name)""").fetchall()
+        ripetono = c.execute(
+            """SELECT o.*, a.name AS conto, a.last4, d.title AS documento FROM outflows o
+               LEFT JOIN accounts a ON a.id=o.account_id LEFT JOIN documents d ON d.id=o.doc_id AND d.deleted_at IS NULL
+               ORDER BY NOT o.active, o.next_date""").fetchall() if fz["uscite"] else []
+        carte = []
+        if fz["spese_carta"]:
+            oggi = date.today()
+            mesi = []
+            m = _mese(oggi)
+            for _ in range(4):
+                mesi.append(m)
+                m = date(m.year - (m.month == 1), (m.month - 2) % 12 + 1, 1)
+            for cn in conti:
+                if cn["kind"] != "credito" or not cn["active"]:
+                    continue
+                fatti = {r["month"]: float(r["amount"]) for r in c.execute(
+                    "SELECT month, amount FROM card_spend WHERE account_id=%s AND month >= %s", (cn["id"], mesi[-1]))}
+                carte.append({"c": cn, "mesi": [{"m": x, "nome": f"{MESI_IT[x.month - 1]} {x.year}",
+                                                  "importo": fatti.get(x), "uscita": data_uscita(x, cn)[0]}
+                                                 for x in mesi],
+                              "media": media_carta(c, cn["id"], _mese(oggi) + timedelta(days=40))})
+        documenti = c.execute("""SELECT id, title FROM documents WHERE deleted_at IS NULL
+                                 ORDER BY id DESC LIMIT 60""").fetchall() if fz["uscite"] else []
+        l_case = c.execute("SELECT id, name FROM houses ORDER BY lower(name)").fetchall() if fz["case"] else []
+    gg, tot, per_conto = raggruppa_uscite(lista, giorni)
+    # quanto esce da ogni conto nel periodo, con l'avviso del giorno più pesante
+    riep = {}
+    for g in gg:
+        r = riep.setdefault(g["conto"], {"conto": g["conto"], "scopo": g["scopo"], "tot": 0.0, "max": None, "n": 0})
+        r["tot"] += g["tot"]
+        r["n"] += len(g["voci"])
+        if not r["max"] or g["tot"] > r["max"]["tot"]:
+            r["max"] = g
+    mod = next((r for r in ripetono if r["id"] == modifica), None)
+    return templates.TemplateResponse(request, "uscite.html", ctx(
+        request, giorni_us=gg, tot_us=tot, riep=sorted(riep.values(), key=lambda x: x["conto"]), periodo=giorni,
+        ripetono=ripetono, carte=carte, conti_l=conti, documenti=documenti, l_case=l_case, mod=mod,
+        tipi_us=USCITE_TIPO, modelli_tasse=modelli_tasse(), ogni=OGNI_MESI, scopi=SCOPI_CONTO, msg=msg, sel="us"))
+
+
+@app.post("/uscite/ripetono")
+async def uscita_salva(request: Request):
+    form = await request.form()
+    nome = str(form.get("name", "")).strip()[:200]
+    quando = data_relativa(str(form.get("next_date", "")))
+    importo = euro(form.get("amount"))
+    if not nome or not quando:
+        return RedirectResponse("/uscite?" + urlencode({"msg": "Scrivi il nome e la prossima data."}) + "#ripetono",
+                                status_code=303)
+    fine = data_relativa(str(form.get("end_date", "")))
+    valori = (nome, str(form.get("category", ""))[:60], importo, mesi_dal_form(form, base=1), quando, fine,
+              _id_o_none(form.get("account_id")), _id_o_none(form.get("house_id")), _id_o_none(form.get("doc_id")),
+              form.get("active") is not None or not str(form.get("id", "")).isdigit(), str(form.get("notes", ""))[:500])
+    with pool.connection() as c:
+        vid = _id_o_none(form.get("id"))
+        if vid:
+            c.execute("""UPDATE outflows SET name=%s, category=%s, amount=%s, months=%s, next_date=%s, end_date=%s,
+                         account_id=%s, house_id=%s, doc_id=%s, active=%s, notes=%s WHERE id=%s""", valori + (vid,))
+        else:
+            c.execute("""INSERT INTO outflows (name, category, amount, months, next_date, end_date, account_id, house_id,
+                         doc_id, active, notes) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""", valori)
+    return RedirectResponse("/uscite?" + urlencode({"msg": f"Uscita «{nome}» salvata."}) + "#ripetono", status_code=303)
+
+
+@app.post("/uscite/ripetono/{vid}/elimina")
+def uscita_elimina(vid: int):
+    with pool.connection() as c:
+        c.execute("DELETE FROM outflows WHERE id=%s", (vid,))
+    return RedirectResponse("/uscite?msg=Uscita+eliminata#ripetono", status_code=303)
+
+
+@app.post("/uscite/carte")
+async def carte_salva(request: Request):
+    """Le spese del mese con le carte di credito, scritte a mano (dall'estratto conto o dall'app della banca)."""
+    form = await request.form()
+    n = 0
+    with pool.connection() as c:
+        for k, v in form.items():
+            m = re.fullmatch(r"spesa_(\d+)_(\d{4})(\d{2})", k)
+            if not m:
+                continue
+            cid, mese = int(m.group(1)), date(int(m.group(2)), int(m.group(3)), 1)
+            importo = euro(v)
+            if str(v).strip() == "":
+                c.execute("DELETE FROM card_spend WHERE account_id=%s AND month=%s", (cid, mese))
+            elif importo is not None:
+                c.execute("""INSERT INTO card_spend (account_id, month, amount) VALUES (%s,%s,%s)
+                             ON CONFLICT (account_id, month) DO UPDATE SET amount=EXCLUDED.amount""", (cid, mese, importo))
+                n += 1
+    return RedirectResponse("/uscite?" + urlencode({"msg": "Spese delle carte salvate."}) + "#carte", status_code=303)
+
+
+# ---------------------------------------------------------------- v3.6: manutenzioni della casa
+@app.get("/manutenzioni")
+def manutenzioni(request: Request, msg: str = "", modifica: int = 0, casa: str = "", storico: int = 0):
+    fz = funzioni_leggi_req(request)
+    with pool.connection() as c:
+        l_case = c.execute("SELECT id, name FROM houses ORDER BY lower(name)").fetchall() if fz["case"] else []
+        l_rubrica = c.execute("SELECT id, name, category, phone FROM contacts ORDER BY lower(name)").fetchall() \
+            if fz["rubrica"] else []
+        filtro, par = "", []
+        if casa.isdigit():
+            filtro, par = " AND r.house_id=%s", [int(casa)]
+        elif casa == "0":
+            filtro = " AND r.house_id IS NULL"
+        righe = c.execute(
+            """SELECT r.*, (r.next_date - CURRENT_DATE) AS giorni, h.name AS casa, k.name AS ditta, k.phone AS tel,
+                      (SELECT max(done_on) FROM rec_done x WHERE x.rec_id=r.id) AS ultima,
+                      (SELECT count(*) FROM rec_done x WHERE x.rec_id=r.id) AS n_fatti
+               FROM recurring r LEFT JOIN houses h ON h.id=r.house_id LEFT JOIN contacts k ON k.id=r.contact_id
+               WHERE r.kind='manut'""" + filtro + " ORDER BY r.closed, r.next_date", par).fetchall()
+        for r in righe:
+            r["chiusa"] = r["closed"]
+            r["stato"] = ("ok" if r["chiusa"] else "scaduto" if r["giorni"] < 0
+                          else "presto" if r["giorni"] <= r["remind_days"] else "ok")
+        voce_st = None
+        storia = []
+        if storico:
+            voce_st = c.execute("SELECT * FROM recurring WHERE id=%s", (storico,)).fetchone()
+            storia = c.execute(
+                """SELECT x.*, k.name AS ditta, d.title AS ricevuta FROM rec_done x
+                   LEFT JOIN contacts k ON k.id=x.contact_id LEFT JOIN documents d ON d.id=x.doc_id AND d.deleted_at IS NULL
+                   WHERE x.rec_id=%s ORDER BY x.done_on DESC, x.id DESC""", (storico,)).fetchall()
+        spese = c.execute(
+            """SELECT EXTRACT(YEAR FROM x.done_on)::int AS anno, sum(x.cost) AS tot, count(*) AS n FROM rec_done x
+               JOIN recurring r ON r.id=x.rec_id WHERE r.kind='manut' """ + filtro.replace("r.house_id", "r.house_id") +
+            " GROUP BY 1 ORDER BY 1 DESC LIMIT 5", par).fetchall()
+        recenti = c.execute(
+            """SELECT id, title FROM documents WHERE deleted_at IS NULL ORDER BY id DESC LIMIT 40""").fetchall()
+    mod = next((r for r in righe if r["id"] == modifica), None)
+    return templates.TemplateResponse(request, "manutenzioni.html", ctx(
+        request, righe=righe, mod=mod, kind="manut", tipi=MANUT_TIPO, ogni=OGNI_MESI, l_case=l_case,
+        l_rubrica=l_rubrica, casa=casa, voce_st=voce_st, oggi_iso=date.today().isoformat(), storia=storia, spese=spese, recenti=recenti, msg=msg, sel="mn"))
+
+
+@app.post("/manutenzioni/storico/{xid}/elimina")
+def manutenzione_storico_elimina(xid: int):
+    with pool.connection() as c:
+        r = c.execute("DELETE FROM rec_done WHERE id=%s RETURNING rec_id", (xid,)).fetchone()
+    return RedirectResponse(f"/manutenzioni?storico={r['rec_id'] if r else 0}&msg=Intervento+tolto+dallo+storico#storico",
+                            status_code=303)
 
 
 # ---------------------------------------------------------------- v3.3: documenti in arrivo (cartella e casella e-mail)
@@ -3087,6 +4033,34 @@ def _testo_intestazione(v) -> str:
         return str(v or "")
 
 
+def sembra_bolletta(dati: bytes, est: str) -> bool:
+    """v3.4.6: per gli allegati mandati da un indirizzo di casa. Legge il testo (quello del PDF o, se manca,
+    la prima pagina con l'OCR) e dice se è una bolletta, una fattura o una polizza."""
+    testo = ""
+    try:
+        if est == ".pdf":
+            with fitz.open(stream=dati, filetype="pdf") as d:
+                testo = "\n".join(p.get_text() for i, p in enumerate(d) if i < 3)
+                if len(testo.strip()) < 60 and d.page_count:
+                    testo = _tesseract(d[0].get_pixmap(dpi=200).tobytes("png"), 6)
+        else:
+            if est in (".heic", ".heif"):
+                dati, _ = heic_in_jpg(dati, "foto" + est)
+            im = Image.open(io.BytesIO(dati))
+            im = ImageOps.exif_transpose(im).convert("L")
+            im.thumbnail((2400, 2400))
+            testo = _tesseract(_png(im), 6)
+    except Exception:
+        return False
+    if not testo.strip():
+        return False
+    if leggi_info(testo).get("bolletta") or leggi_polizza(testo):
+        return True
+    if re.search(r"(?:contratto|certificato)\s+di\s+assicurazione|polizza\s+n", testo, re.I):
+        return True
+    return bool(re.search(r"fattur|bollett", testo, re.I) and _fornitore(testo, "") and _SOLDI_RE.search(testo))
+
+
 def controlla_casella(cfg: dict, prova: bool = False, giorni: int = 0) -> str:
     """Legge i messaggi non letti della casella e importa gli allegati PDF e immagini. Ritorna un esito."""
     import email
@@ -3094,6 +4068,7 @@ def controlla_casella(cfg: dict, prova: bool = False, giorni: int = 0) -> str:
     if not cfg.get("imap_host") or not cfg.get("imap_user"):
         return "Casella non configurata."
     permessi = [x.strip().lower() for x in re.split(r"[,;\s]+", cfg.get("imap_da", "")) if x.strip()]
+    casa = [x.strip().lower() for x in re.split(r"[,;\s]+", cfg.get("imap_casa", "")) if x.strip()]
     m = _imap(cfg)
     importati = messaggi = avvisati = 0
     try:
@@ -3122,7 +4097,11 @@ def controlla_casella(cfg: dict, prova: bool = False, giorni: int = 0) -> str:
             cfg["_msgid"] = chiave
             mittente = parseaddr(msg.get("From", ""))[1].lower()
             oggetto = _testo_intestazione(msg.get("Subject", "")).strip()
-            if permessi and not any(mittente == p or mittente.endswith("@" + p.lstrip("@")) for p in permessi):
+            def _tra(lista):
+                return any(mittente == p or ("@" not in p and mittente.endswith("@" + p.lstrip("@"))) for p in lista)
+            # v3.4.6: dagli «indirizzi di casa» solo allegati che sembrano bollette, fatture o polizze
+            di_casa = bool(casa) and _tra(casa) and not _tra(permessi)
+            if (permessi or casa) and not di_casa and not _tra(permessi):
                 with pool.connection() as c:
                     _registra(c, "e-mail", oggetto or mittente, None, False, f"Mittente {mittente} non tra quelli scelti: ignorato.")
                 continue
@@ -3139,6 +4118,11 @@ def controlla_casella(cfg: dict, prova: bool = False, giorni: int = 0) -> str:
                     continue
                 if est != ".pdf" and len(dati_f) < 15000:
                     continue  # loghi e immagini della firma
+                if di_casa and not sembra_bolletta(dati_f, est):
+                    with pool.connection() as c:
+                        _registra(c, "e-mail", f"{nome} (da {mittente})", None, False,
+                                  "Da un indirizzo di casa ma non sembra una bolletta, una fattura o una polizza: lasciato nella posta.")
+                    continue
                 titolo = oggetto if (oggetto and len(allegati) == 1) else None
                 try:
                     i, nuovo = salva_file(dati_f, nome, titolo=titolo[:200] if titolo else None)
@@ -3152,7 +4136,7 @@ def controlla_casella(cfg: dict, prova: bool = False, giorni: int = 0) -> str:
                 except Exception as e:
                     with pool.connection() as c:
                         _registra(c, "e-mail", nome, None, False, f"{type(e).__name__}: {e}")
-            if not presi and cfg.get("avvisi_senza_pdf"):
+            if not presi and cfg.get("avvisi_senza_pdf") and not di_casa:
                 avvisati += crea_avviso_bolletta(msg, mittente, oggetto, cfg.get("nome", ""))
             if presi and cfg.get("imap_letti") == "1" and not giorni:
                 m.store(n, "+FLAGS", "\\Seen")
@@ -3388,6 +4372,709 @@ async def unisci(request: Request):
 
 
 # ---------------------------------------------------------------- v3.3.2: pannello «Funzioni»
+# ---------------------------------------------------------------------------------------------------------------------
+# v3.5: elenchi (persone di casa, case, conti e carte, rubrica fornitori) e contratti delle bollette
+# ---------------------------------------------------------------------------------------------------------------------
+TIPI_CONTO = {"conto": "Conto corrente", "credito": "Carta di credito", "debito": "Carta di debito / bancomat",
+              "prepagata": "Carta prepagata"}
+SCOPI_CONTO = {"": "—", "quotidiano": "Uso quotidiano", "risparmio": "Risparmio", "altro": "Altro"}
+ELENCHI = {
+    "persone": {"tab": "persons", "titolo": "Persone di casa", "uno": "persona",
+                "intro": "Le persone della famiglia. Servono per dire a chi è intestata una bolletta o un contratto "
+                         "e chi è titolare di un conto o di una carta.",
+                "campi": [("name", "Nome e cognome", "testo", True), ("short", "Come lo chiamate (facoltativo)", "testo", False),
+                          ("notes", "Note", "testo", False)]},
+    "case": {"tab": "houses", "titolo": "Case", "uno": "casa",
+             "intro": "Le vostre case. Scrivi l'indirizzo come compare sulle bollette (via e numero): Tabularium lo usa "
+                      "per riconoscere da solo a quale casa si riferisce una bolletta.",
+             "campi": [("name", "Nome (es. Casa principale, Casa al mare)", "testo", True),
+                       ("address", "Indirizzo (via, numero, comune)", "testo", False), ("notes", "Note", "testo", False)]},
+    "conti": {"tab": "accounts", "titolo": "Conti e carte", "uno": "conto o carta",
+              "intro": "Conti correnti e carte con cui pagate bollette e spese. Ogni carta dice da quale conto escono "
+                       "i soldi: subito per bancomat e prepagate, il giorno di addebito del mese dopo per le carte di "
+                       "credito. Per sicurezza Tabularium tiene solo un nome e "
+                       "le ultime 4 cifre: non scrivere mai il numero completo, l'IBAN, il PIN o il codice di sicurezza.",
+              "campi": [("name", "Nome (es. Conto Banca X, Visa di Mario)", "testo", True),
+                        ("kind", "Tipo", "tipo", True), ("purpose", "Conto: a cosa serve", "scopo", False),
+                        ("last4", "Ultime 4 cifre", "last4", False),
+                        ("bank", "Banca o emittente", "testo", False), ("person_id", "Titolare", "persona", False),
+                        ("linked_id", "Carta: conto da cui escono i soldi", "conto", False),
+                        ("charge_day", "Carta di credito: giorno di addebito del mese dopo", "giorno", False),
+                        ("active", "In uso", "si_no", False), ("notes", "Note", "testo", False)]},
+    "rubrica": {"tab": "contacts", "titolo": "Rubrica fornitori", "uno": "recapito",
+                "intro": "Fornitori, compagnie, agenzie e artigiani. Se il nome è quello che compare sulle bollette "
+                         "(per esempio «Iren Acqua»), i recapiti si vedono anche nella scheda della bolletta.",
+                "campi": [("name", "Nome o ditta", "testo", True), ("category", "Cosa fa (es. luce e gas, idraulico)", "testo", False),
+                          ("phone", "Telefono", "tel", False), ("email", "E-mail", "email", False),
+                          ("website", "Sito o area clienti", "testo", False), ("address", "Indirizzo", "testo", False),
+                          ("notes", "Note (es. orari, numero verde guasti)", "testo", False)]},
+}
+
+
+def schede_casa(request: Request) -> list:
+    """v3.6: le schede di «Casa e famiglia» (solo quelle delle funzioni accese)."""
+    fz = funzioni_leggi_req(request)
+    return [(k, t) for k, t, f in (("persone", "Persone", "persone"), ("case", "Case", "case"),
+                                   ("conti", "Conti e carte", "conti"), ("rubrica", "Rubrica", "rubrica"),
+                                   ("emergenza", "Scheda emergenza", "emergenza")) if fz[f]]
+
+
+def nome_conto(a) -> str:
+    if not a:
+        return ""
+    return a["name"] + (f"\u00a0…{a['last4']}" if a.get("last4") else "")
+
+
+def elenco_righe(c, tipo: str) -> list:
+    t = ELENCHI[tipo]["tab"]
+    if tipo == "conti":
+        return c.execute("""SELECT a.*, p.name AS titolare, l.name AS collegato, l.last4 AS collegato4
+                            FROM accounts a LEFT JOIN persons p ON p.id=a.person_id
+                            LEFT JOIN accounts l ON l.id=a.linked_id
+                            ORDER BY NOT a.active, a.kind <> 'conto', lower(a.name)""").fetchall()
+    return c.execute(f"SELECT * FROM {t} ORDER BY lower(name)").fetchall()
+
+
+def scelte_collegamenti(c, fz: dict) -> dict:
+    """Le liste per i menu a tendina di case, persone e conti (solo per le funzioni accese)."""
+    return {"l_case": c.execute("SELECT id, name, address FROM houses ORDER BY lower(name)").fetchall() if fz.get("case") else [],
+            "l_persone": c.execute("SELECT id, name FROM persons ORDER BY lower(name)").fetchall() if fz.get("persone") else [],
+            "l_conti": c.execute("SELECT id, name, last4, kind, active FROM accounts ORDER BY NOT active, lower(name)").fetchall()
+            if fz.get("conti") else []}
+
+
+@app.get("/elenco/{tipo}")
+def elenco(request: Request, tipo: str, msg: str = "", modifica: int = 0, nuovo: str = ""):
+    if tipo not in ELENCHI:
+        return RedirectResponse("/", status_code=303)
+    with pool.connection() as c:
+        righe = elenco_righe(c, tipo)
+        persone = c.execute("SELECT id, name FROM persons ORDER BY lower(name)").fetchall()
+        conti = c.execute("SELECT id, name, last4, kind FROM accounts WHERE kind='conto' ORDER BY lower(name)").fetchall()
+        usi = {}
+        if tipo in ("persone", "case", "conti"):
+            col = {"persone": "person_id", "case": "house_id", "conti": "account_id"}[tipo]
+            usi = {r["k"]: r["n"] for r in c.execute(
+                f"SELECT {col} AS k, count(*) AS n FROM documents WHERE deleted_at IS NULL AND {col} IS NOT NULL GROUP BY {col}")}
+    voce = next((r for r in righe if r["id"] == modifica), None)
+    return templates.TemplateResponse(request, "elenco.html", ctx(
+        request, tipo=tipo, spec=ELENCHI[tipo], righe=righe, voce=voce, persone=persone, conti_c=conti,
+        tipi_conto=TIPI_CONTO, scopi=SCOPI_CONTO, schede=schede_casa(request), usi=usi, msg=msg, nuovo=nuovo, sel="el-" + tipo))
+
+
+@app.post("/elenco/{tipo}/salva")
+async def elenco_salva(request: Request, tipo: str):
+    if tipo not in ELENCHI:
+        return RedirectResponse("/", status_code=303)
+    spec = ELENCHI[tipo]
+    form = await request.form()
+    valori, nota = {}, ""
+    for campo, _, genere, obblig in spec["campi"]:
+        v = str(form.get(campo, "")).strip()
+        if genere == "last4":
+            cifre = re.sub(r"\D", "", v)
+            if len(cifre) > 4:
+                nota = " Delle cifre scritte è stato tenuto solo il finale: per sicurezza servono solo le ultime 4."
+            v = cifre[-4:]
+        elif genere in ("persona", "conto"):
+            v = int(v) if v.isdigit() else None
+        elif genere == "giorno":
+            v = int(v) if v.isdigit() and 1 <= int(v) <= 31 else None
+        elif genere == "si_no":
+            v = form.get(campo) is not None
+        elif genere == "tipo":
+            v = v if v in TIPI_CONTO else "conto"
+        elif genere == "scopo":
+            v = v if v in SCOPI_CONTO else ""
+        else:
+            v = v[:300]
+        if obblig and v in ("", None):
+            return RedirectResponse(f"/elenco/{tipo}?" + urlencode({"msg": "Il nome è obbligatorio."}), status_code=303)
+        valori[campo] = v
+    if tipo == "conti" and valori.get("kind") == "conto":  # v3.6: bancomat e prepagate hanno il loro conto
+        valori["linked_id"], valori["charge_day"] = None, None
+    if tipo == "conti" and valori.get("kind") in ("debito", "prepagata"):
+        valori["charge_day"] = None
+    if tipo == "conti" and valori.get("kind") != "conto":
+        valori["purpose"] = ""
+    if tipo == "conti" and re.search(r"\bIT\d{2}[A-Z]\d{10}", str(valori.get("notes", "")) + str(valori.get("name", "")), re.I):
+        return RedirectResponse(f"/elenco/{tipo}?" + urlencode({"msg": "Sembra un IBAN: per sicurezza non va scritto qui."}),
+                                status_code=303)
+    vid = int(form.get("id")) if str(form.get("id", "")).isdigit() else None
+    if tipo == "conti" and vid and valori.get("linked_id") == vid:
+        valori["linked_id"] = None
+    cols = list(valori)
+    with pool.connection() as c:
+        if vid:
+            c.execute(f"UPDATE {spec['tab']} SET " + ", ".join(f"{k}=%s" for k in cols) + " WHERE id=%s",
+                      tuple(valori[k] for k in cols) + (vid,))
+        else:
+            c.execute(f"INSERT INTO {spec['tab']} (" + ", ".join(cols) + ") VALUES (" + ",".join(["%s"] * len(cols)) + ")",
+                      tuple(valori[k] for k in cols))
+    return RedirectResponse(f"/elenco/{tipo}?" + urlencode({"msg": "Salvato." + nota}), status_code=303)
+
+
+@app.post("/elenco/{tipo}/{vid}/elimina")
+def elenco_elimina(tipo: str, vid: int):
+    if tipo not in ELENCHI:
+        return RedirectResponse("/", status_code=303)
+    with pool.connection() as c:
+        c.execute(f"DELETE FROM {ELENCHI[tipo]['tab']} WHERE id=%s", (vid,))
+    return RedirectResponse(f"/elenco/{tipo}?" + urlencode({"msg": "Eliminato. I documenti collegati restano, senza questo collegamento."}),
+                            status_code=303)
+
+
+def _norm(t: str) -> str:
+    t = unicodedata.normalize("NFKD", t or "").encode("ascii", "ignore").decode().lower()
+    t = re.sub(r"\b(via|viale|v\.le|piazza|p\.zza|p\.za|corso|c\.so|strada|str\.|localita|loc\.|largo|vicolo)\b", " ", t)
+    return re.sub(r"[^a-z0-9]+", " ", t).strip()
+
+
+def casa_da_indirizzo(c, indirizzo: str):
+    """La casa il cui indirizzo (via e numero) compare nell'indirizzo di fornitura della bolletta."""
+    if not indirizzo:
+        return None
+    ind = " " + _norm(indirizzo) + " "
+    trovate = []
+    for h in c.execute("SELECT id, address FROM houses WHERE address <> ''").fetchall():
+        parti = _norm(h["address"]).split()
+        num = next((x for x in parti if x[:1].isdigit()), None)
+        # le parole della via sono quelle prima del numero civico («Roma» in «Via Roma 10, Piacenza»)
+        via = [x for x in (parti[:parti.index(num)] if num else parti[:3]) if len(x) > 2]
+        presenti = [x for x in via if f" {x} " in ind]
+        if via and presenti and len(presenti) * 2 >= len(via) and (not num or f" {num} " in ind):
+            trovate.append(h["id"])
+    return trovate[0] if len(trovate) == 1 else None
+
+
+def persona_dal_testo(c, testo: str):
+    """La persona di casa il cui nome e cognome compaiono nella prima parte della bolletta (una sola)."""
+    t = " " + _norm((testo or "")[:4000]) + " "
+    trovate = []
+    for p in c.execute("SELECT id, name FROM persons").fetchall():
+        parole = [x for x in _norm(p["name"]).split() if len(x) > 1]
+        if len(parole) >= 2 and all(f" {x} " in t for x in parole):
+            trovate.append(p["id"])
+    return trovate[0] if len(trovate) == 1 else None
+
+
+def conto_dal_testo(c, testo: str):
+    """Se la bolletta dice come si paga e c'è un solo strumento di quel tipo, quello."""
+    t = (testo or "").lower()
+    if re.search(r"carta\s+di\s+credito", t):
+        tipo = "credito"
+    elif re.search(r"\bsdd\b|\brid\b|domiciliazion|addebito\s+(?:diretto|sul|in)\s+conto|addebito\s+salvo\s+buon\s+fine|sepa", t):
+        tipo = "conto"
+    else:
+        return None
+    r = c.execute("SELECT id FROM accounts WHERE active AND kind=%s", (tipo,)).fetchall()
+    return r[0]["id"] if len(r) == 1 else None
+
+
+def contratto_di(c, supplier: str, codice: str | None):
+    if not supplier:
+        return None
+    if codice:
+        r = c.execute("""SELECT * FROM contracts WHERE lower(supplier)=lower(%s) AND customer_code=%s""",
+                      (supplier, codice)).fetchone()
+        if r:
+            return r
+    tutti = c.execute("SELECT * FROM contracts WHERE lower(supplier)=lower(%s)", (supplier,)).fetchall()
+    if len(tutti) == 1 and (not codice or not tutti[0]["customer_code"]):
+        return tutti[0]
+    return None
+
+
+def collega_bolletta(c, doc_id: int) -> None:
+    """Casa, intestatario e conto/carta di una bolletta: dal contratto già noto (stesso fornitore e codice cliente),
+    altrimenti indovinati dal testo. Riempie solo quello che manca."""
+    d = c.execute("""SELECT id, supplier, customer_code, supply_addr, ocr_text, house_id, person_id, account_id, autopay
+                     FROM documents WHERE id=%s""", (doc_id,)).fetchone()
+    if not d or not d["supplier"]:
+        return
+    ct = contratto_di(c, d["supplier"], d["customer_code"])
+    casa = d["house_id"] or (ct["house_id"] if ct else None) or casa_da_indirizzo(c, d["supply_addr"])
+    pers = d["person_id"] or (ct["person_id"] if ct else None) or persona_dal_testo(c, d["ocr_text"])
+    conto = d["account_id"] or (ct["account_id"] if ct else None)
+    a_mano = bool(ct and ct["by_hand"])
+    if not conto and not a_mano:
+        conto = conto_dal_testo(c, d["ocr_text"])
+    c.execute("""UPDATE documents SET house_id=%s, person_id=%s, account_id=%s,
+                        autopay = CASE WHEN %s THEN FALSE WHEN %s IS NOT NULL THEN TRUE ELSE autopay END
+                 WHERE id=%s""", (casa, pers, conto, a_mano, conto, doc_id))
+
+
+def salva_contratto(c, doc_id: int) -> None:
+    d = c.execute("SELECT supplier, customer_code, house_id, person_id, account_id, autopay FROM documents WHERE id=%s",
+                  (doc_id,)).fetchone()
+    if not d or not d["supplier"] or not (d["house_id"] or d["person_id"] or d["account_id"] or not d["autopay"]):
+        return
+    c.execute("""INSERT INTO contracts (supplier, customer_code, house_id, person_id, account_id, by_hand)
+                 VALUES (%s,%s,%s,%s,%s,%s)
+                 ON CONFLICT (supplier, customer_code) DO UPDATE SET house_id=EXCLUDED.house_id,
+                     person_id=EXCLUDED.person_id, account_id=EXCLUDED.account_id, by_hand=EXCLUDED.by_hand, updated_at=now()""",
+              (d["supplier"], d["customer_code"] or "", d["house_id"], d["person_id"], d["account_id"],
+               not d["autopay"] and not d["account_id"]))
+
+
+def _autopay_dal_form(c, form, doc_id: int, fz: dict) -> bool:
+    """Con «Conti e carte» accesa decide il menu «Si paga con»; senza, la spunta «Addebito automatico»."""
+    if fz.get("conti") and "account_id" in form:
+        v = str(form.get("account_id", ""))
+        if v.isdigit():
+            return True
+        if v == "mano":
+            return False
+        r = c.execute("SELECT autopay FROM documents WHERE id=%s", (doc_id,)).fetchone()
+        return bool(r and r["autopay"])
+    return form.get("autopay") is not None
+
+
+def collegamenti_dal_form(c, form, doc_id: int, fz: dict) -> None:
+    """I menu «Casa», «Intestata a» e «Si paga con» della scheda o di «Bollette da verificare»."""
+    agg = {}
+    for campo, chiave in (("house_id", "case"), ("person_id", "persone")):
+        if fz.get(chiave) and campo in form:
+            v = str(form.get(campo, ""))
+            agg[campo] = int(v) if v.isdigit() else None
+    if fz.get("conti") and "account_id" in form:
+        v = str(form.get("account_id", ""))
+        if v == "mano":
+            agg["account_id"], agg["autopay"] = None, False
+        elif v.isdigit():
+            agg["account_id"], agg["autopay"] = int(v), True
+        else:
+            agg["account_id"] = None
+    if agg:
+        c.execute("UPDATE documents SET " + ", ".join(f"{k}=%s" for k in agg) + " WHERE id=%s",
+                  tuple(agg.values()) + (doc_id,))
+        salva_contratto(c, doc_id)
+
+
+def data_uscita(scad: date, conto) -> tuple[date, int | None]:
+    """Quando escono davvero i soldi e da quale conto. Carta di credito: le spese del mese escono dal conto
+    collegato il giorno di addebito del mese dopo. Carta di debito e prepagata: subito, dal conto collegato.
+    Conto: il giorno stesso."""
+    if conto and conto["kind"] == "credito" and conto["charge_day"]:
+        a, m = (scad.year + 1, 1) if scad.month == 12 else (scad.year, scad.month + 1)
+        g = min(int(conto["charge_day"]), calendar.monthrange(a, m)[1])
+        return date(a, m, g), conto["linked_id"] or conto["id"]
+    if conto and conto["kind"] in ("credito", "debito", "prepagata") and conto["linked_id"]:
+        return scad, conto["linked_id"]
+    return scad, (conto["id"] if conto else None)
+
+
+MESI_IT = ["gennaio", "febbraio", "marzo", "aprile", "maggio", "giugno", "luglio", "agosto", "settembre",
+           "ottobre", "novembre", "dicembre"]
+
+
+def _mese(d: date) -> date:
+    return date(d.year, d.month, 1)
+
+
+def testo_mesi(m: int) -> str:
+    """v3.6: frequenze libere (ogni 18 mesi…)."""
+    if m in OGNI_MESI:
+        return OGNI_MESI[m]
+    if m % 12 == 0:
+        return f"ogni {m // 12} anni"
+    return f"ogni {m} mesi"
+
+
+templates.env.globals["testo_mesi"] = testo_mesi
+
+
+def avanza_uscite(c) -> None:
+    """Le uscite che si ripetono vanno avanti da sole (sono addebiti automatici): data passata → prossima volta."""
+    oggi = date.today()
+    for u in c.execute("SELECT id, next_date, months, end_date FROM outflows WHERE active AND next_date < %s",
+                       (oggi,)).fetchall():
+        if u["months"] <= 0:
+            if u["next_date"] < oggi - timedelta(days=60):
+                c.execute("UPDATE outflows SET active=FALSE WHERE id=%s", (u["id"],))
+            continue
+        d = u["next_date"]
+        while d < oggi:
+            d = piu_mesi(d, u["months"])
+        if u["end_date"] and d > u["end_date"]:
+            c.execute("UPDATE outflows SET active=FALSE WHERE id=%s", (u["id"],))
+        else:
+            c.execute("UPDATE outflows SET next_date=%s WHERE id=%s", (d, u["id"]))
+
+
+def media_carta(c, conto_id: int, prima_di: date) -> float | None:
+    r = c.execute("""SELECT avg(amount) AS m, count(*) AS n FROM (SELECT amount FROM card_spend
+                     WHERE account_id=%s AND month < %s ORDER BY month DESC LIMIT 3) x""", (conto_id, prima_di)).fetchone()
+    return float(r["m"]) if r and r["n"] else None
+
+
+def raggruppa_uscite(lista: list, entro: int = 30):
+    """Le uscite per giorno e conto, il totale dei prossimi «entro» giorni e il totale per conto."""
+    giorni, per_conto = {}, {}
+    for b in lista:
+        g = giorni.setdefault((b["uscita"], b["conto"]), {"giorno": b["uscita"], "giorni": b["giorni"],
+                                                         "conto": b["conto"], "scopo": b.get("scopo", ""),
+                                                         "voci": [], "tot": 0.0})
+        g["voci"].append(b)
+        g["tot"] += float(b["amount"] or 0)
+        if b["giorni"] <= entro:
+            per_conto[b["conto"]] = per_conto.get(b["conto"], 0.0) + float(b["amount"] or 0)
+    return (sorted(giorni.values(), key=lambda x: (x["giorno"], x["conto"])), sum(per_conto.values()),
+            sorted(per_conto.items()))
+
+
+def addebiti_previsti(c, da: date, a: date, fz: dict | None = None) -> list[dict]:
+    """Tutto quello che esce dai conti tra «da» e «a», alla data in cui escono davvero i soldi:
+    bollette con addebito, uscite che si ripetono (v3.6), spese delle carte di credito (v3.6)."""
+    fz = fz if fz is not None else funzioni_leggi(c)
+    conti = {r["id"]: r for r in c.execute("SELECT * FROM accounts").fetchall()}
+    grezze = []  # (tipo, chiave, id documento, titolo, importo, data della spesa, conto o carta, link)
+    if fz.get("bollette"):
+        for r in c.execute("""SELECT id, title, pay_due, amount, account_id FROM documents
+                              WHERE deleted_at IS NULL AND NOT paid AND autopay AND pay_due IS NOT NULL
+                                    AND bill_state NOT IN ('verifica','doppione','no')
+                                    AND pay_due BETWEEN %s AND %s ORDER BY pay_due""",
+                           (da - timedelta(days=45), a)).fetchall():
+            grezze.append(("bolletta", f"d{r['id']}", r["id"], r["title"], r["amount"], r["pay_due"],
+                           conti.get(r["account_id"]), f"/doc/{r['id']}"))
+    if fz.get("uscite"):
+        avanza_uscite(c)
+        for u in c.execute("SELECT * FROM outflows WHERE active").fetchall():
+            d = u["next_date"]
+            while d <= a and (not u["end_date"] or d <= u["end_date"]):
+                if d >= da - timedelta(days=45):
+                    grezze.append(("uscita", f"o{u['id']}", u["doc_id"], u["name"], u["amount"], d,
+                                   conti.get(u["account_id"]), f"/doc/{u['doc_id']}" if u["doc_id"] else "/uscite#ripetono"))
+                if u["months"] <= 0:
+                    break
+                d = piu_mesi(d, u["months"])
+    voci = []
+    gruppi: dict = {}
+    for tipo, chiave, did, titolo, importo, quando, cn, link in grezze:
+        if fz.get("spese_carta") and cn and cn["kind"] == "credito" and cn["charge_day"]:
+            gruppi.setdefault((cn["id"], _mese(quando)), []).append((tipo, chiave, did, titolo, importo, quando, cn, link))
+            continue
+        voci.append((tipo, chiave, did, titolo, importo, quando, cn, link, False))
+    if fz.get("spese_carta"):
+        # ogni carta di credito: il totale del mese (scritto a mano) o una stima, al posto delle singole spese
+        for cn in conti.values():
+            if cn["kind"] != "credito" or not cn["charge_day"] or not cn["active"]:
+                continue
+            m = _mese(da - timedelta(days=40))
+            while m <= a:  # anche i mesi che devono ancora venire: si spende tutti i mesi
+                gruppi.setdefault((cn["id"], m), [])
+                m = date(m.year + (m.month == 12), m.month % 12 + 1, 1)
+        for (cid, mese), dentro in gruppi.items():
+            cn = conti[cid]
+            somma = sum(float(x[4] or 0) for x in dentro)
+            fatto = c.execute("SELECT amount FROM card_spend WHERE account_id=%s AND month=%s", (cid, mese)).fetchone()
+            nome = f"Spese di {MESI_IT[mese.month - 1]} con {nome_conto(cn)}"
+            if fatto:
+                voci.append(("carta", f"c{cid}-{mese:%Y%m}", None, nome, float(fatto["amount"]), mese, cn,
+                             "/uscite#carte", False))
+                continue
+            media = media_carta(c, cid, mese)
+            if media is not None or not dentro:
+                if media is None:
+                    continue
+                stima = max(media, somma)
+                voci.append(("carta", f"c{cid}-{mese:%Y%m}", None, nome + " (stima)", round(stima, 2), mese, cn,
+                             "/uscite#carte", True))
+                continue
+            voci += [(*x, False) for x in dentro]
+    out = []
+    for tipo, chiave, did, titolo, importo, quando, cn, link, stima in voci:
+        if tipo == "carta":
+            uscita, da_conto = data_uscita(quando, cn)
+        else:
+            uscita, da_conto = data_uscita(quando, cn)
+        if not (da <= uscita <= a):
+            continue
+        dc = conti.get(da_conto)
+        out.append({"tipo": tipo, "chiave": chiave, "id": did, "title": titolo,
+                    "amount": float(importo) if importo is not None else None, "pay_due": quando,
+                    "uscita": uscita, "giorni": (uscita - date.today()).days, "conto_id": da_conto,
+                    "conto": nome_conto(dc) or "Conto non indicato", "scopo": (dc or {}).get("purpose", ""),
+                    "via": nome_conto(cn) if cn and cn["id"] != da_conto else "", "link": link, "stima": stima})
+    return sorted(out, key=lambda x: (x["uscita"], x["conto"], x["title"]))
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# v3.5.1: ricerca avanzata (come una query su AS400: campi, operatori, condizioni E/O, ordinamento, colonne, CSV)
+# ---------------------------------------------------------------------------------------------------------------------
+# chiave: (etichetta, tipo, espressione SQL, funzione richiesta)
+CAMPI_Q = {
+    "title": ("Titolo", "testo", "d.title", None),
+    "testo": ("Testo del documento", "parole", "d.search", None),
+    "famiglia": ("Famiglia", "scelta", "d.family_id", None),
+    "etichetta": ("Etichetta", "etichetta", "", None),
+    "doc_date": ("Data del documento", "data", "d.doc_date", None),
+    "expiry": ("Data di scadenza", "data", "d.expiry", None),
+    "caricato": ("Data di caricamento", "data", "d.created_at::date", None),
+    "notes": ("Note", "testo", "d.notes", None),
+    "filename": ("Nome del file", "testo", "d.filename", None),
+    "supplier": ("Fornitore", "testo", "d.supplier", "bollette"),
+    "amount": ("Importo (€)", "numero", "d.amount", "bollette"),
+    "pay_due": ("Termine di pagamento", "data", "d.pay_due", "bollette"),
+    "paid": ("Pagata", "si_no", "d.paid", "bollette"),
+    "autopay": ("Addebito automatico", "si_no", "d.autopay", "bollette"),
+    "invoice_no": ("Numero fattura", "testo", "d.invoice_no", "bollette"),
+    "customer_code": ("Codice cliente", "testo", "d.customer_code", "bollette"),
+    "casa": ("Casa", "scelta", "d.house_id", "case"),
+    "persona": ("Intestatario", "scelta", "d.person_id", "persone"),
+    "conto": ("Si paga con", "scelta", "d.account_id", "conti"),
+}
+OPERATORI_Q = {
+    "testo": [("contiene", "contiene"), ("non_contiene", "non contiene"), ("=", "è uguale a"), ("!=", "è diverso da"),
+              ("inizia", "inizia con"), ("vuoto", "è vuoto"), ("pieno", "non è vuoto")],
+    "parole": [("contiene", "contiene le parole")],
+    "data": [("=", "="), ("!=", "≠"), (">", ">"), ("<", "<"), (">=", ">="), ("<=", "<="), ("tra", "tra … e …"),
+             ("vuoto", "è vuota"), ("pieno", "non è vuota")],
+    "numero": [("=", "="), ("!=", "≠"), (">", ">"), ("<", "<"), (">=", ">="), ("<=", "<="), ("tra", "tra … e …"),
+               ("vuoto", "è vuoto"), ("pieno", "non è vuoto")],
+    "si_no": [("si", "sì"), ("no", "no")],
+    "scelta": [("=", "è (una di)"), ("!=", "non è (nessuna di)"), ("vuoto", "non indicata"), ("pieno", "indicata")],
+    "etichetta": [("ha", "almeno una di"), ("tutte", "tutte"), ("non_ha", "nessuna di")],
+}
+COLONNE_Q = ["title", "famiglia", "etichetta", "doc_date", "expiry", "caricato", "supplier", "amount", "pay_due",
+             "paid", "invoice_no", "customer_code", "casa", "persona", "conto"]
+
+
+def _data_q(v: str):
+    """gg/mm/aaaa, aaaa-mm-gg, oppure «oggi», «oggi+30», «oggi-7» (comodo nelle ricerche salvate)."""
+    v = (v or "").strip().lower().replace(" ", "")
+    m = re.fullmatch(r"oggi([+-]\d{1,4})?", v)
+    if m:
+        return date.today() + timedelta(days=int(m.group(1) or 0))
+    m = re.fullmatch(r"(\d{1,2})[/.\-](\d{1,2})[/.\-](\d{2,4})", v)
+    try:
+        if m:
+            a = int(m.group(3))
+            return date(a + 2000 if a < 100 else a, int(m.group(2)), int(m.group(1)))
+        return date.fromisoformat(v) if v else None
+    except ValueError:
+        return None
+
+
+def _num_q(v: str):
+    v = (v or "").strip().replace("€", "").replace(" ", "")
+    if "," in v:
+        v = v.replace(".", "").replace(",", ".")
+    try:
+        return float(v)
+    except ValueError:
+        return None
+
+
+def query_condizioni(params, fz: dict) -> tuple[list[str], list, list[str]]:
+    """Dalle righe del modulo (campo, operatore, valore, valore2) alle condizioni SQL con i parametri.
+    I campi e gli operatori arrivano solo dalle liste qui sopra: niente SQL scritto a mano."""
+    cond, par, errori = [], [], []
+    campi, ops = params.getlist("c"), params.getlist("o")
+    v1, v2 = params.getlist("v"), params.getlist("v2")
+    for i, campo in enumerate(campi):
+        if campo not in CAMPI_Q:
+            continue
+        nome, tipo, expr, serve = CAMPI_Q[campo]
+        if serve and not fz.get(serve):
+            continue
+        op = ops[i] if i < len(ops) else ""
+        if op not in dict(OPERATORI_Q[tipo]):
+            continue
+        a = v1[i] if i < len(v1) else ""
+        b = v2[i] if i < len(v2) else ""
+        if op == "vuoto":
+            cond.append(f"({expr} IS NULL" + (f" OR {expr} = ''" if tipo == "testo" else "") + ")")
+            continue
+        if op == "pieno":
+            cond.append(f"({expr} IS NOT NULL" + (f" AND {expr} <> ''" if tipo == "testo" else "") + ")")
+            continue
+        if tipo == "testo":
+            if not a.strip():
+                errori.append(f"«{nome}»: manca il valore")
+                continue
+            if op == "contiene":
+                cond.append(f"{expr} ILIKE %s"); par.append(f"%{a.strip()}%")
+            elif op == "non_contiene":
+                cond.append(f"coalesce({expr},'') NOT ILIKE %s"); par.append(f"%{a.strip()}%")
+            elif op == "inizia":
+                cond.append(f"{expr} ILIKE %s"); par.append(f"{a.strip()}%")
+            elif op == "=":
+                cond.append(f"lower({expr}) = lower(%s)"); par.append(a.strip())
+            else:
+                cond.append(f"lower(coalesce({expr},'')) <> lower(%s)"); par.append(a.strip())
+        elif tipo == "parole":
+            if a.strip():
+                cond.append("d.search @@ websearch_to_tsquery('italian', %s)"); par.append(a.strip())
+        elif tipo in ("data", "numero"):
+            conv = _data_q if tipo == "data" else _num_q
+            x = conv(a)
+            if x is None:
+                errori.append(f"«{nome}»: valore non valido «{a}»")
+                continue
+            if op == "tra":
+                y = conv(b)
+                if y is None:
+                    errori.append(f"«{nome}»: manca il secondo valore di «tra»")
+                    continue
+                cond.append(f"{expr} BETWEEN %s AND %s"); par += [min(x, y), max(x, y)]
+            elif op == "!=":
+                cond.append(f"({expr} IS NULL OR {expr} <> %s)"); par.append(x)
+            else:
+                cond.append(f"{expr} {op} %s"); par.append(x)
+        elif tipo == "si_no":
+            cond.append(f"coalesce({expr}, FALSE) = %s"); par.append(op == "si")
+        elif tipo in ("scelta", "etichetta"):
+            scelti = sorted({int(x) for x in str(a).split(",") if x.strip().isdigit()})  # v3.5.2: anche più valori
+            if not scelti:
+                errori.append(f"«{nome}»: scegli almeno un valore")
+                continue
+            if tipo == "scelta":
+                cond.append(f"{expr} = ANY(%s)" if op == "=" else f"({expr} IS NULL OR NOT ({expr} = ANY(%s)))")
+                par.append(scelti)
+            elif op == "tutte":
+                cond.append("(SELECT count(DISTINCT dt.tag_id) FROM doc_tags dt WHERE dt.doc_id=d.id "
+                            "AND dt.tag_id = ANY(%s)) = %s"); par += [scelti, len(scelti)]
+            else:
+                esiste = "EXISTS (SELECT 1 FROM doc_tags dt WHERE dt.doc_id=d.id AND dt.tag_id = ANY(%s))"
+                cond.append(esiste if op == "ha" else f"NOT {esiste}"); par.append(scelti)
+    return cond, par, errori
+
+
+def query_esegui(c, params, fz: dict, limite: int = 2000):
+    cond, par, errori = query_condizioni(params, fz)
+    if errori:  # con una condizione sbagliata non si mostra un risultato falso
+        return [], errori
+    unione = " OR " if params.get("modo") == "o" else " AND "
+    where = "d.deleted_at IS NULL" + (f" AND ({unione.join(cond)})" if cond else "")
+    ord_campo = params.get("ord", "doc_date")
+    if ord_campo not in CAMPI_Q or CAMPI_Q[ord_campo][1] == "parole":
+        ord_campo = "doc_date"
+    ord_expr = {"famiglia": "lower(f.name)", "casa": "lower(h.name)", "persona": "lower(p.name)",
+                "conto": "lower(a.name)", "etichetta": "etichetta", "title": "lower(d.title)",
+                "supplier": "lower(d.supplier)"}.get(ord_campo, CAMPI_Q[ord_campo][2])
+    verso = "ASC" if params.get("dir") == "asc" else "DESC"
+    righe = c.execute(f"""
+        SELECT d.id, d.title, d.doc_date, d.expiry, d.created_at::date AS caricato, d.notes, d.filename,
+               d.supplier, d.amount, d.pay_due, d.paid, d.autopay, d.invoice_no, d.customer_code,
+               f.name AS famiglia, h.name AS casa, p.name AS persona,
+               a.name || CASE WHEN a.last4 <> '' THEN ' …' || a.last4 ELSE '' END AS conto,
+               (SELECT string_agg(t.name, ', ' ORDER BY lower(t.name)) FROM doc_tags dt JOIN tags t ON t.id=dt.tag_id
+                 WHERE dt.doc_id=d.id) AS etichetta
+        FROM documents d LEFT JOIN families f ON f.id=d.family_id
+             LEFT JOIN houses h ON h.id=d.house_id LEFT JOIN persons p ON p.id=d.person_id
+             LEFT JOIN accounts a ON a.id=d.account_id
+        WHERE {where}
+        ORDER BY {ord_expr} {verso} NULLS LAST, d.id DESC LIMIT {int(limite)}""", par).fetchall()
+    return righe, errori
+
+
+def _q_colonne(params, fz: dict) -> list[str]:
+    scelte = [k for k in params.getlist("col") if k in COLONNE_Q]
+    if not scelte:
+        scelte = ["title", "famiglia", "doc_date", "expiry"]
+    return [k for k in scelte if not CAMPI_Q[k][3] or fz.get(CAMPI_Q[k][3])]
+
+
+def _q_liste(c) -> dict:
+    return {"famiglia": [(r["id"], r["name"]) for r in c.execute("SELECT id, name FROM families ORDER BY lower(name)")],
+            "casa": [(r["id"], r["name"]) for r in c.execute("SELECT id, name FROM houses ORDER BY lower(name)")],
+            "persona": [(r["id"], r["name"]) for r in c.execute("SELECT id, name FROM persons ORDER BY lower(name)")],
+            "conto": [(r["id"], r["name"] + (f" …{r['last4']}" if r["last4"] else ""))
+                      for r in c.execute("SELECT id, name, last4 FROM accounts ORDER BY lower(name)")],
+            "etichetta": [(r["id"], r["name"]) for r in c.execute("SELECT id, name FROM tags ORDER BY lower(name)")]}
+
+
+def _q_valore(r, k):
+    v = r.get(k)
+    if v is None:
+        return ""
+    if isinstance(v, bool):
+        return "sì" if v else "no"
+    if isinstance(v, date):
+        return v.strftime("%d/%m/%Y")
+    if k == "amount":
+        return f"{float(v):.2f}".replace(".", ",")
+    return str(v)
+
+
+@app.get("/ricerca")
+def ricerca(request: Request, msg: str = ""):
+    params = request.query_params
+    fz = funzioni_leggi_req(request)
+    with pool.connection() as c:
+        liste = _q_liste(c)
+        salvate = c.execute("SELECT id, name, spec FROM saved_queries ORDER BY lower(name)").fetchall()
+        righe, errori = ([], [])
+        if params.get("vai"):
+            righe, errori = query_esegui(c, params, fz)
+    campi = {k: v for k, v in CAMPI_Q.items() if not v[3] or fz.get(v[3])}
+    colonne = _q_colonne(params, fz)
+    totale = sum(float(r["amount"] or 0) for r in righe) if "amount" in colonne else None
+    condizioni = list(zip(params.getlist("c"), params.getlist("o"), params.getlist("v"), params.getlist("v2"))) or \
+        [("title", "contiene", "", "")]
+    qs = str(request.url.query)
+    ord_ora, dir_ora = params.get("ord", "doc_date"), params.get("dir", "desc")
+
+    def link_ord(k: str) -> tuple[str, str]:
+        """v3.5.3: clic sull'intestazione = ordina per quella colonna; un secondo clic inverte."""
+        nuovo = "desc" if (k == ord_ora and dir_ora == "asc") else "asc"
+        coppie = [(a, b) for a, b in params.multi_items() if a not in ("ord", "dir", "msg")]
+        freccia = ("▲" if dir_ora == "asc" else "▼") if k == ord_ora else ""
+        return "/ricerca?" + urlencode(coppie + [("ord", k), ("dir", nuovo)]) + "#risultato", freccia
+    return templates.TemplateResponse(request, "ricerca.html", ctx(
+        request, campi=campi, operatori=OPERATORI_Q, liste=liste, salvate=salvate, righe=righe, errori=errori,
+        colonne=colonne, colonne_possibili=[k for k in COLONNE_Q if k in campi], condizioni=condizioni,
+        modo=params.get("modo", "e"), ord=params.get("ord", "doc_date"), dir=params.get("dir", "desc"),
+        totale=totale, eseguita=bool(params.get("vai")), qs=qs, valore=_q_valore, link_ord=link_ord, msg=msg,
+        sel="ricerca"))
+
+
+def funzioni_leggi_req(request: Request) -> dict:
+    fz = getattr(request.state, "fz", None)
+    if fz is None:
+        with pool.connection() as c:
+            fz = funzioni_leggi(c)
+    return fz
+
+
+@app.get("/ricerca/csv")
+def ricerca_csv(request: Request):
+    params = request.query_params
+    fz = funzioni_leggi_req(request)
+    with pool.connection() as c:
+        righe, _ = query_esegui(c, params, fz, limite=20000)
+    colonne = _q_colonne(params, fz)
+    out = io.StringIO()
+    w = csv.writer(out, delimiter=";")
+    w.writerow([CAMPI_Q[k][0] for k in colonne])
+    for r in righe:
+        w.writerow([_q_valore(r, k) for k in colonne])
+    return Response(out.getvalue().encode("utf-8-sig"), media_type="text/csv",
+                    headers={"Content-Disposition": f'attachment; filename="ricerca-{date.today():%Y%m%d}.csv"'})
+
+
+@app.post("/ricerca/salva")
+async def ricerca_salva(request: Request):
+    form = await request.form()
+    nome = str(form.get("nome", "")).strip()[:100]
+    spec = str(form.get("qs", ""))[:4000]
+    if not nome or not spec:
+        return RedirectResponse("/ricerca?" + urlencode({"msg": "Scrivi un nome per la ricerca."}), status_code=303)
+    with pool.connection() as c:
+        c.execute("""INSERT INTO saved_queries (name, spec, created_by) VALUES (%s,%s,%s)
+                     ON CONFLICT (name) DO UPDATE SET spec=EXCLUDED.spec""",
+                  (nome, spec, request.state.utente["username"]))
+    return RedirectResponse("/ricerca?" + spec + "&" + urlencode({"msg": f"Ricerca «{nome}» salvata."}), status_code=303)
+
+
+@app.post("/ricerca/{qid}/elimina")
+def ricerca_elimina(qid: int):
+    with pool.connection() as c:
+        c.execute("DELETE FROM saved_queries WHERE id=%s", (qid,))
+    return RedirectResponse("/ricerca?" + urlencode({"msg": "Ricerca salvata eliminata."}), status_code=303)
+
+
 FUNZIONI = [
     ("bollette", "Bollette e pagamenti",
      "Legge da bollette e fatture fornitore, codice cliente, importo e data di pagamento; pagina «Bollette da verificare», "
@@ -3404,15 +5091,111 @@ FUNZIONI = [
      "Notifiche sul telefono per scadenze e pagamenti, riepilogo mensile per e-mail."),
     ("posta", "Posta in uscita", "Invio dei documenti per e-mail direttamente da Tabularium."),
     ("unisci", "Unisci documenti", "Unisce più documenti (per esempio fronte e retro) in un solo PDF."),
+    ("persone", "Persone di casa",
+     "Un elenco delle persone della famiglia: si sceglie a chi è intestata una bolletta e chi è titolare di un conto."),
+    ("case", "Case",
+     "Le vostre case (principale, al mare, dei genitori…): ogni bolletta dice a quale casa si riferisce."),
+    ("conti", "Conti e carte",
+     "Conti correnti e carte (solo nome e ultime 4 cifre): per ogni bolletta o uscita Tabularium calcola quando escono "
+     "i soldi e da quale conto. Carta di credito: le spese del mese escono dal conto il giorno di addebito del mese "
+     "dopo. Carta di debito o prepagata: subito, dal conto a cui è collegata."),
+    ("uscite", "Uscite che si ripetono",
+     "Mutuo, affitto, condominio, abbonamenti, rate: importo, ogni quanto, giorno e conto. Entrano nel totale di "
+     "ogni giorno per conto, negli avvisi e nel calendario."),
+    ("spese_carta", "Spese delle carte di credito",
+     "Ogni mese scrivi quanto hai speso con ogni carta di credito; se non lo scrivi Tabularium usa una stima "
+     "(la media degli ultimi mesi) e la mette in uscita dal conto il giorno di addebito del mese dopo."),
+    ("rubrica", "Rubrica fornitori",
+     "Recapiti di fornitori, agenzie e artigiani (telefono, e-mail, sito), richiamabili dalle bollette e dalle "
+     "manutenzioni."),
+    ("manutenzioni", "Manutenzioni della casa",
+     "Caldaia, condizionatori, estintori, visite: ogni scadenza che si ripete può dire a quale casa si riferisce; "
+     "con «Fatto» si scrive chi è venuto, quanto è costato e la ricevuta, e resta lo storico degli interventi."),
+    ("garanzie", "Garanzie",
+     "Per scontrini e fatture di elettrodomestici, telefoni, mobili: fino a quando vale la garanzia, cosa riguarda, "
+     "lo scontrino collegato. Avviso un mese prima della fine e un elenco di quelle ancora valide."),
+    ("cosa_serve", "Cosa serve per…",
+     "Liste dei documenti da preparare per una pratica (passaporto, iscrizione a scuola, mutuo, 730…): Tabularium "
+     "cerca nell'archivio e dice cosa hai già, cosa è scaduto e cosa manca. Le liste si modificano e se ne creano di nuove."),
+    ("cartella730", "Cartella 730",
+     "Per ogni anno i documenti da portare al CAF o al commercialista: spese mediche, scuola, mutuo, assicurazioni, "
+     "lavori in casa. Totali per tipo e un clic per scaricarli tutti in un file ZIP o stamparli."),
+    ("emergenza", "Scheda emergenza",
+     "Per ogni persona di casa: gruppo sanguigno, allergie, farmaci, medico, chi chiamare. Si stampa o si apre "
+     "dal telefono. Contiene solo quello che scrivi tu."),
+    ("ricerca", "Ricerca avanzata",
+     "Estrae elenchi di documenti con più condizioni su campi diversi (=, >, <, >=, <=, tra, contiene…), con "
+     "ordinamento, colonne a scelta, totali, esportazione in CSV per Excel e ricerche salvate con un nome."),
 ]
+# v3.6: le funzioni a gradini. Ogni gruppo è un livello; alcune funzioni ne richiedono un'altra.
+FZ_GRUPPI = [
+    ("documenti", "Documenti", "Come entrano e come si sistemano i documenti.",
+     ["arrivo_cartella", "arrivo_email", "classifica", "unisci", "posta"]),
+    ("scadenze", "Scadenze e avvisi", "Per non dimenticare rinnovi, revisioni e controlli.",
+     ["ricorrenti", "garanzie", "calendario", "avvisi"]),
+    ("bollette", "Bollette e pagamenti", "Tabularium legge le bollette e ricorda quando pagarle.",
+     ["bollette", "rubrica"]),
+    ("casa", "Casa e famiglia", "Chi siete e dove abitate: bollette e manutenzioni dicono di chi e di quale casa sono.",
+     ["persone", "case", "manutenzioni", "emergenza"]),
+    ("pratiche", "Pratiche di casa", "Per arrivare pronti a uno sportello, al CAF o dal commercialista.",
+     ["cosa_serve", "cartella730"]),
+    ("soldi", "Conti e uscite", "Quanto esce da ogni conto e in che giorno, per sapere se serve un giroconto.",
+     ["conti", "uscite", "spese_carta"]),
+    ("strumenti", "Strumenti", "Per chi vuole estrarre elenchi e totali.", ["ricerca"]),
+]
+FZ_DIPENDE = {"uscite": ["conti"], "spese_carta": ["conti"], "manutenzioni": ["ricorrenti"], "emergenza": ["persone"]}
+FZ_DOVE = {
+    "bollette": "Menu «Da fare» → «Bollette da verificare»; sui documenti il riquadro «Pagamento».",
+    "arrivo_cartella": "Cartella «in-arrivo» sul computer; Impostazioni → «Documenti in arrivo».",
+    "arrivo_email": "Impostazioni → «Documenti in arrivo» → Casella e-mail.",
+    "classifica": "In alto sui documenti nuovi: «Proposta».",
+    "ricorrenti": "Menu «Da fare» → «Scadenze» → «Scadenze che si ripetono».",
+    "calendario": "Menu «Da fare» → «Scadenze» → in fondo, il link per il telefono.",
+    "avvisi": "Impostazioni → «Telefono e avvisi».",
+    "posta": "Sui documenti: «Invia per e-mail»; Impostazioni → «Posta in uscita».",
+    "unisci": "Nell'elenco dei documenti: seleziona e «Unisci».",
+    "persone": "Menu «Casa e famiglia» → Persone.",
+    "case": "Menu «Casa e famiglia» → Case.",
+    "conti": "Menu «Casa e famiglia» → Conti e carte; «Da fare» → «Uscite per conto».",
+    "uscite": "Menu «Da fare» → «Uscite per conto» → «Uscite che si ripetono».",
+    "spese_carta": "Menu «Da fare» → «Uscite per conto» → «Spese delle carte di credito».",
+    "rubrica": "Menu «Casa e famiglia» → Rubrica.",
+    "manutenzioni": "Menu «Da fare» → «Manutenzioni».",
+    "ricerca": "Menu «Documenti» → «Ricerca avanzata».",
+    "garanzie": "Menu «Da fare» → «Garanzie»; sui documenti il riquadro «Garanzia».",
+    "cosa_serve": "Menu «Documenti» → «Cosa serve per…».",
+    "cartella730": "Menu «Documenti» → «Cartella 730»; sui documenti il riquadro «Cartella 730».",
+    "emergenza": "Menu «Casa e famiglia» → «Scheda emergenza».",
+}
+FZ_LIVELLI = {
+    "essenziale": ("Essenziale", "Solo i documenti: si caricano, si cercano, scadenze e avvisi.",
+                   {"arrivo_cartella", "ricorrenti", "calendario", "avvisi", "unisci"}),
+    "bollette": ("Con le bollette", "L'essenziale più le bollette, la rubrica, le persone e le case.",
+                 {"arrivo_cartella", "ricorrenti", "calendario", "avvisi", "unisci", "bollette", "classifica",
+                  "rubrica", "persone", "case"}),
+    "completo": ("Completo", "Tutto acceso: conti, uscite, carte, manutenzioni e ricerca avanzata.", None),
+}
+FZ_SPENTE_DI_SERIE = {"persone", "case", "conti", "rubrica", "ricerca", "uscite", "spese_carta", "manutenzioni",
+                      "garanzie", "cosa_serve", "cartella730", "emergenza"}
 FZ_PERCORSI = [("/bollette", "bollette"), ("/arrivo", None), ("/classifica", "classifica"), ("/ricorrenze", "ricorrenti"),
                ("/calendario", "calendario"), ("/avvisi", "avvisi"), ("/posta", "posta"), ("/invia", "posta"),
-               ("/unisci", "unisci")]
+               ("/unisci", "unisci"), ("/elenco/persone", "persone"), ("/elenco/case", "case"),
+               ("/elenco/conti", "conti"), ("/elenco/rubrica", "rubrica"), ("/ricerca", "ricerca"),
+               ("/uscite", "conti"), ("/uscite/ripetono", "uscite"), ("/uscite/carte", "spese_carta"),
+               ("/manutenzioni", "manutenzioni"), ("/garanzie", "garanzie"), ("/cosa-serve", "cosa_serve"),
+               ("/730", "cartella730"), ("/emergenza", "emergenza")]
+
+
+def funzioni_scelte(c) -> dict:
+    """Come l'utente ha messo gli interruttori (senza tener conto delle dipendenze)."""
+    imp = imp_leggi(c)
+    return {k: imp.get("fz_" + k, "0" if k in FZ_SPENTE_DI_SERIE else "1") == "1" for k, _, _ in FUNZIONI}
 
 
 def funzioni_leggi(c) -> dict:
-    imp = imp_leggi(c)
-    return {k: imp.get("fz_" + k, "1") == "1" for k, _, _ in FUNZIONI}
+    """Le funzioni davvero attive: una funzione che ne richiede un'altra spenta resta ferma (i dati restano)."""
+    sc = funzioni_scelte(c)
+    return {k: v and all(sc.get(d) for d in FZ_DIPENDE.get(k, [])) for k, v in sc.items()}
 
 
 def funzioni_iniziali(c) -> None:
@@ -3424,32 +5207,93 @@ def funzioni_iniziali(c) -> None:
     esempi = len([x for x in (imp.get("esempi_ids") or "").split(",") if x.isdigit()])
     nuova = gia_usato - esempi <= 0
     for k, _, _ in FUNZIONI:
-        imp_scrivi(c, **{"fz_" + k: "0" if nuova and k not in ("avvisi",) else "1"})
+        # v3.4.9: chi parte da zero ha i documenti (caricati, dalla cartella in-arrivo, dal telefono) e gli avvisi;
+        # bollette, e-mail e il resto si accendono quando si vuole da «Funzioni»
+        # v3.6: chi parte da zero ha il livello «Essenziale»
+        spenta = (nuova and k not in FZ_LIVELLI["essenziale"][2]) or k in FZ_SPENTE_DI_SERIE
+        imp_scrivi(c, **{"fz_" + k: "0" if spenta else "1"})
     imp_scrivi(c, funzioni_init="1")
+
+
+@app.get("/impostazioni")
+def impostazioni(request: Request):
+    """v3.6: un'unica pagina per tutte le impostazioni, con una scheda per argomento."""
+    fz = funzioni_leggi_req(request)
+    accese = sum(1 for v in fz.values() if v)
+    schede = [("/funzioni", "Funzioni", f"Cosa usare di Tabularium: {accese} di {len(fz)} accese. Parti dall'essenziale "
+               "e accendi il resto un passo alla volta.", "⚙")]
+    if fz["avvisi"]:
+        schede.append(("/avvisi", "Telefono e avvisi", "Notifiche sul telefono e riepilogo mensile per e-mail.", "🔔"))
+    if fz["arrivo_cartella"] or fz["arrivo_email"]:
+        schede.append(("/arrivo", "Documenti in arrivo", "La cartella «in-arrivo» e la casella e-mail da cui entrano i "
+                       "documenti da soli.", "📥"))
+    if fz["posta"]:
+        schede.append(("/posta", "Posta in uscita", "Il server di posta per inviare i documenti per e-mail.", "✉"))
+    schede += [("/famiglie", "Famiglie", "I tipi di documento e i campi di ciascuno (scadenza, numero, targa…).", "🗂"),
+               ("/utenti", "Utenti", "Chi può entrare e cosa può fare: amministratore, redattore, lettore.", "👥"),
+               ("/stato", "Stato del sistema", "Spazio su disco, salvataggi, lettura del testo, aggiornamenti.", "🩺")]
+    return templates.TemplateResponse(request, "impostazioni.html", ctx(request, schede=schede, sel="imp"))
 
 
 @app.get("/funzioni")
 def funzioni(request: Request, msg: str = ""):
     with pool.connection() as c:
+        scelte = funzioni_scelte(c)
         stato = funzioni_leggi(c)
+    info = {k: (t, d) for k, t, d in FUNZIONI}
+    nomi = {k: t for k, t, _ in FUNZIONI}
+    gruppi = [{"id": g, "titolo": t, "testo": d, "voci": [
+        {"k": k, "titolo": info[k][0], "testo": info[k][1], "scelta": scelte[k], "attiva": stato[k],
+         "dove": FZ_DOVE.get(k, ""), "richiede": [nomi[x] for x in FZ_DIPENDE.get(k, [])],
+         "richiede_k": FZ_DIPENDE.get(k, []),
+         "ferma": scelte[k] and not stato[k]} for k in voci]} for g, t, d, voci in FZ_GRUPPI]
+    livello = ""
+    for lk, (_, _, insieme) in FZ_LIVELLI.items():
+        if insieme is None and all(scelte.values()) or insieme is not None and {k for k, v in scelte.items() if v} == insieme:
+            livello = lk
+    # il prossimo passo: il primo gruppo con tutto spento, dopo quelli già usati
+    prossimo = None
+    for g in gruppi:
+        if not any(v["scelta"] for v in g["voci"]):
+            prossimo = g
+            break
     return templates.TemplateResponse(request, "funzioni.html", ctx(
-        request, elenco=FUNZIONI, stato=stato, msg=msg, sel="fz"))
+        request, gruppi=gruppi, livelli=FZ_LIVELLI, livello=livello, prossimo=prossimo, msg=msg, sel="fz"))
 
 
 @app.post("/funzioni")
 async def funzioni_salva(request: Request):
     form = await request.form()
-    tutte = form.get("azione") == "tutte"
+    azione = str(form.get("azione", ""))
+    tutte = azione == "tutte"
+    livello = FZ_LIVELLI.get(azione[8:]) if azione.startswith("livello:") else None
     with pool.connection() as c:
+        prima = funzioni_leggi(c)
         for k, _, _ in FUNZIONI:
-            imp_scrivi(c, **{"fz_" + k: "1" if tutte or form.get(k) else "0"})
+            if livello:
+                acceso = livello[2] is None or k in livello[2]
+            else:
+                acceso = bool(tutte or form.get(k))
+            imp_scrivi(c, **{"fz_" + k: "1" if acceso else "0"})
         acc = funzioni_leggi(c)
+        # v3.4.7: nulla si perde spegnendo «Bollette»; riaccendendola, quelle arrivate nel frattempo vengono controllate
+        if prima["bollette"] and not acc["bollette"]:
+            imp_scrivi(c, bollette_spente=datetime.now().isoformat(timespec="seconds"))
+        n_ripresi = 0
+        if acc["bollette"] and not prima["bollette"]:
+            for r in c.execute("""SELECT id FROM documents WHERE deleted_at IS NULL AND pay_auto AND bill_state=''
+                                  AND (amount IS NOT NULL OR pay_due IS NOT NULL)""").fetchall():
+                controlla_bolletta(c, r["id"])
+                n_ripresi += 1
         imp_scrivi(c, arrivo_on="1" if acc["arrivo_cartella"] else "0")
         if not acc["arrivo_email"]:
             imp_scrivi(c, imap_on="0")
         if not acc["avvisi"]:
             imp_scrivi(c, ntfy_on="0", riepilogo_on="0")
-    return RedirectResponse("/funzioni?" + urlencode({"msg": "Funzioni aggiornate."}), status_code=303)
+    msg = (f"Livello «{livello[0]}» applicato." if livello else "Funzioni aggiornate.") + ((" Controllata 1 bolletta arrivata" if n_ripresi == 1 else
+                                     f" Controllate {n_ripresi} bollette arrivate") + " mentre la funzione era spenta."
+                                    if n_ripresi else "")
+    return RedirectResponse("/funzioni?" + urlencode({"msg": msg}), status_code=303)
 
 
 # ---------------------------------------------------------------- v3.3.2: bollette da verificare
@@ -3462,12 +5306,13 @@ def bollette(request: Request, msg: str = ""):
                WHERE d.deleted_at IS NULL AND d.bill_state IN ('verifica','doppione')
                ORDER BY d.bill_state DESC, d.id""").fetchall()
         ricette = c.execute("SELECT supplier, confirmed_at, fields FROM supplier_recipes ORDER BY lower(supplier)").fetchall()
+        scelte = scelte_collegamenti(c, funzioni_leggi(c))
     for r in righe:
         testo = r["ocr_text"] or ""
         r["date_testo"] = sorted({d.isoformat() for _, d in _date_nel_testo(testo)})[:40]
         r["soldi_testo"] = sorted({m.group(1) for m in _SOLDI_RE.finditer(testo)}, key=len)[:40]
     return templates.TemplateResponse(request, "bollette.html", ctx(
-        request, righe=righe, ricette=ricette, campi=CAMPI_BOLLETTA, msg=msg, sel="b", fornitori=FORNITORI))
+        request, righe=righe, ricette=ricette, campi=CAMPI_BOLLETTA, msg=msg, sel="b", fornitori=FORNITORI, **scelte))
 
 
 def _valori_bolletta(form) -> dict:
@@ -3501,7 +5346,8 @@ async def bolletta_decidi(request: Request, doc_id: int):
                                 supply_addr=%s, pod=%s, pdr=%s, amount=%s, pay_due=%s, autopay=%s,
                                 pay_auto=FALSE, bill_state='ok', bill_note='', dup_of=NULL WHERE id=%s""",
                       (v["supplier"], v["invoice_no"], v["customer_code"], v["issue_date"], v["supply_addr"],
-                       v["pod"], v["pdr"], v["amount"], v["pay_due"], form.get("autopay") is not None, doc_id))
+                       v["pod"], v["pdr"], v["amount"], v["pay_due"], _autopay_dal_form(c, form, doc_id, funzioni_leggi(c)), doc_id))
+            collegamenti_dal_form(c, form, doc_id, funzioni_leggi(c))
             imparati = 0
             if v["supplier"]:
                 testo = d["ocr_text"] or ""
@@ -3523,6 +5369,8 @@ async def bolletta_decidi(request: Request, doc_id: int):
                           (v["supplier"], json.dumps(ricetta)))
             msg = "Bolletta confermata." + (f" Tabularium ha imparato dove trovare {imparati} dati di «{v['supplier']}»."
                                             if imparati else "")
+            if not c.execute("SELECT family_id FROM documents WHERE id=%s", (doc_id,)).fetchone()["family_id"]:
+                classifica_doc(c, doc_id)
             if v["supplier"]:
                 n, ok = rileggi_fornitore(c, v["supplier"], doc_id)
                 if n:
@@ -3777,7 +5625,7 @@ def caselle_migra(c) -> None:
 
 def cfg_casella(r, avvisi: bool) -> dict:
     return {"imap_host": r["host"], "imap_port": str(r["port"]), "imap_sec": r["sec"], "imap_user": r["username"],
-            "imap_pass": r["password"], "imap_cartella": r["folder"], "imap_da": r["senders"],
+            "imap_pass": r["password"], "imap_cartella": r["folder"], "imap_da": r["senders"], "imap_casa": r.get("family", ""),
             "imap_letti": "1" if r["mark_read"] else "0", "nome": r["name"] or r["username"],
             "avvisi_senza_pdf": avvisi}
 
@@ -3817,18 +5665,19 @@ async def casella_salva(request: Request):
         valori = (str(form.get("name", "")).strip()[:80] or utente, host, int(porta) if porta.isdigit() else 993,
                   sec if sec in ("ssl", "starttls", "none") else "ssl", utente,
                   cifra(pw) if pw else (vecchia["password"] if vecchia else ""),
-                  str(form.get("folder", "INBOX")).strip() or "INBOX", str(form.get("senders", "")).strip()[:500],
-                  form.get("mark_read") is not None, form.get("active") is not None)
+                  str(form.get("folder", "INBOX")).strip() or "INBOX", str(form.get("senders", "")).strip()[:1000],
+                  form.get("mark_read") is not None, form.get("active") is not None,
+                  str(form.get("family", "")).strip()[:1000])
         if not utente or not host:
             return RedirectResponse("/arrivo?" + urlencode({"msg": "Scrivi almeno l'indirizzo e-mail (e il server, se non è Gmail)."})
                                     + "#caselle", status_code=303)
         if vecchia:
             c.execute("""UPDATE mailboxes SET name=%s, host=%s, port=%s, sec=%s, username=%s, password=%s, folder=%s,
-                                senders=%s, mark_read=%s, active=%s WHERE id=%s""", valori + (vecchia["id"],))
+                                senders=%s, mark_read=%s, active=%s, family=%s WHERE id=%s""", valori + (vecchia["id"],))
             cid = vecchia["id"]
         else:
             cid = c.execute("""INSERT INTO mailboxes (name, host, port, sec, username, password, folder, senders,
-                                                      mark_read, active) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+                                                      mark_read, active, family) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
                                RETURNING id""", valori).fetchone()["id"]
         r = c.execute("SELECT * FROM mailboxes WHERE id=%s", (cid,)).fetchone()
         fz = funzioni_leggi(c)
@@ -3884,9 +5733,21 @@ def calendario(token: str, request: Request, download: int = 0):
         docs = c.execute("""SELECT id, title, expiry, remind_days FROM documents
                             WHERE deleted_at IS NULL AND expiry IS NOT NULL AND NOT expiry_off""").fetchall()
         ric = c.execute("SELECT * FROM recurring").fetchall()
-        pag = c.execute("""SELECT id, title, pay_due, amount FROM documents WHERE deleted_at IS NULL
-                           AND NOT paid AND NOT autopay AND pay_due IS NOT NULL
+        pag = c.execute("""SELECT id, title, pay_due, amount, autopay FROM documents WHERE deleted_at IS NULL
+                           AND NOT paid AND pay_due IS NOT NULL
                            AND bill_state NOT IN ('verifica','doppione','no')""").fetchall() if funzione_attiva(c, "bollette") else []
+        fzc = funzioni_leggi(c)
+        add_cal = addebiti_previsti(c, date.today() - timedelta(days=60), date.today() + timedelta(days=400), fzc) \
+            if pag or fzc["uscite"] or fzc["spese_carta"] else []
+        if not fzc["ricorrenti"]:
+            ric = []
+        elif not fzc["manutenzioni"]:
+            ric = [x for x in ric if x["kind"] != "manut"]
+        ric = [x for x in ric if not x["closed"]]
+        dis = c.execute("""SELECT id, title, expiry, notice_days FROM documents WHERE deleted_at IS NULL
+                           AND notice_days IS NOT NULL AND expiry IS NOT NULL AND NOT expiry_off""").fetchall()
+        gar = c.execute("""SELECT id, title, warranty_until, warranty_item FROM documents WHERE deleted_at IS NULL
+                           AND warranty_until >= CURRENT_DATE - 60""").fetchall() if fzc["garanzie"] else []
     base = indirizzo_pubblico(request)
     adesso = datetime.utcnow().strftime("%Y%m%dT%H%M%SZ")
     r = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Tabularium//Scadenze//IT", "CALSCALE:GREGORIAN",
@@ -3911,9 +5772,28 @@ def calendario(token: str, request: Request, download: int = 0):
         regola = f"RRULE:FREQ=MONTHLY;INTERVAL={x['months']}" if x["months"] else ""
         evento(f"ric-{x['id']}@tabularium", x["next_date"], x["title"],
                (x["notes"] or "Scadenza ricorrente") + " - quando l'hai fatta, segnala in Tabularium.",
-               f"{base}/scadenze", min(x["remind_days"], 30), regola)
+               f"{base}/{'manutenzioni' if x['kind'] == 'manut' else 'scadenze'}", min(x["remind_days"] or 1, 30), regola)
+    for x in dis:
+        entro = x["expiry"] - timedelta(days=x["notice_days"])
+        evento(f"dis-{x['id']}-{entro:%Y%m%d}@tabularium", entro, "Ultimo giorno per disdire: " + x["title"],
+               f"Scade il {x['expiry']:%d/%m/%Y}: se non vuoi rinnovare, la disdetta va mandata entro oggi.",
+               f"{base}/doc/{x['id']}", 15)
+    for x in gar:
+        evento(f"gar-{x['id']}-{x['warranty_until']:%Y%m%d}@tabularium", x["warranty_until"],
+               "Fine garanzia: " + (x["warranty_item"] or x["title"]),
+               "Ultimo giorno della garanzia: se qualcosa non funziona, va segnalato entro oggi.",
+               f"{base}/doc/{x['id']}", 30)
+    for x in add_cal:
+        soldi = f" ({x['amount']:.2f} €)".replace(".", ",") if x["amount"] is not None else ""
+        dove = "" if x["conto"] == "Conto non indicato" else f" da {x['conto']}"
+        cosa = "Addebito" if x["tipo"] == "bolletta" else "Uscita"
+        evento(f"pag-{x['chiave']}-{x['uscita']:%Y%m%d}@tabularium", x["uscita"], f"{cosa}{dove}: {x['title']}{soldi}",
+               "Escono soldi dal conto: controlla di averli (o fai un giroconto).",
+               base + x["link"], 3)
     for x in pag:
         soldi = f" ({x['amount']:.2f} €)".replace(".", ",") if x["amount"] is not None else ""
+        if x["autopay"]:
+            continue
         evento(f"pag-{x['id']}-{x['pay_due']:%Y%m%d}@tabularium", x["pay_due"], f"Da pagare: {x['title']}{soldi}",
                "Bolletta o fattura in Tabularium - quando l'hai pagata premi «Pagata».", f"{base}/doc/{x['id']}", 3)
     r.append("END:VCALENDAR")
@@ -4246,7 +6126,7 @@ def testo_riepilogo(c) -> tuple[str, int]:
     imp = imp_leggi(c)
     base = imp["ntfy_url"].rstrip("/")
     ric = c.execute("""SELECT id, title, next_date, (next_date - CURRENT_DATE) AS giorni FROM recurring
-                       WHERE next_date <= CURRENT_DATE + 62 ORDER BY next_date""").fetchall()
+                       WHERE NOT closed AND next_date <= CURRENT_DATE + 62 ORDER BY next_date""").fetchall()
     scaduti = [r for r in righe if r["giorni"] < 0]
     presto = [r for r in righe if r["giorni"] >= 0]
     parti = [f"Riepilogo delle scadenze di {date.today():%m/%Y}.", ""]
@@ -4261,10 +6141,25 @@ def testo_riepilogo(c) -> tuple[str, int]:
         parti.append("")
     if not righe:
         parti += ["Nessun documento scaduto o in scadenza nei prossimi due mesi.", ""]
-    pag = c.execute("""SELECT id, title, pay_due, amount FROM documents
-                       WHERE deleted_at IS NULL AND NOT paid AND NOT autopay AND pay_due IS NOT NULL
+    tutte = c.execute("""SELECT id, title, pay_due, amount, autopay FROM documents
+                       WHERE deleted_at IS NULL AND NOT paid AND pay_due IS NOT NULL
                              AND bill_state NOT IN ('verifica','doppione','no')
                              AND pay_due <= CURRENT_DATE + 62 ORDER BY pay_due""").fetchall() if funzione_attiva(c, "bollette") else []
+    pag = [r for r in tutte if not r["autopay"]]
+    fzr = funzioni_leggi(c)
+    add = addebiti_previsti(c, date.today(), date.today() + timedelta(days=62), fzr) \
+        if tutte or fzr["uscite"] or fzr["spese_carta"] else []
+    if add:
+        parti.append("SOLDI CHE ESCONO DAI CONTI (addebiti, uscite fisse, carte)")
+        parti += [f"- {r['uscita']:%d/%m/%Y}" + ("" if r["conto"] == "Conto non indicato" else f" ({r['conto']})")
+                  + f": {r['title']}" + (f", {r['amount']:.2f} €".replace(".", ",") if r["amount"] is not None else "")
+                  + f"  {base}{r['link']}" for r in add]
+        if fzr["conti"]:
+            _, _, per_conto = raggruppa_uscite(add, 62)
+            parti += ["  Totale nei prossimi 2 mesi: " + "; ".join(f"{n} {t:.2f} €".replace(".", ",") for n, t in per_conto)]
+        parti.append("")
+    if not fzr["ricorrenti"]:
+        ric = []
     if pag:
         parti.append("BOLLETTE E FATTURE DA PAGARE")
         parti += [f"- {r['title']}" + (f", {r['amount']:.2f} €".replace(".", ",") if r["amount"] is not None else "")

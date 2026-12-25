@@ -1,0 +1,42 @@
+{# v3.6: modulo comune a «Scadenze che si ripetono» e «Manutenzioni» #}
+<form method="post" action="/ricorrenze" class="riquadro" id="nuova" style="max-width:600px;margin-top:1rem" autocomplete="off">
+  <h3 style="margin-top:0">{% if mod %}Modifica «{{ mod.title }}»{% elif kind == 'manut' %}Aggiungi una manutenzione{% else %}Aggiungi una scadenza che si ripete{% endif %}</h3>
+  {% if mod %}<input type="hidden" name="id" value="{{ mod.id }}">{% endif %}
+  <input type="hidden" name="kind" value="{{ kind }}">
+  <label class="campo">{{ 'Che lavoro è' if kind == 'manut' else 'Cosa scade' }}
+    <input name="title" list="tipi-ricorrenti" required maxlength="200" value="{{ mod.title if mod else '' }}" placeholder="{{ 'Per esempio: Pulizia caldaia' if kind == 'manut' else 'Per esempio: Bollo auto Fiat Panda' }}">
+    <datalist id="tipi-ricorrenti">{% for t, m in tipi %}<option value="{{ t }}" data-mesi="{{ m }}">{% endfor %}</datalist>
+  </label>
+  {% if kind == 'manut' and l_case %}
+  <label class="campo">Casa
+    <select name="house_id"><option value="">—</option>{% for h in l_case %}<option value="{{ h.id }}" {{ 'selected' if mod and mod.house_id == h.id }}>{{ h.name }}</option>{% endfor %}</select>
+  </label>
+  {% endif %}
+  <div class="riga-campi">
+    <label class="campo">{{ 'Prossima volta' if kind == 'manut' else 'Prossima scadenza' }}<input type="date" name="next_date" value="{{ mod.next_date.isoformat() if mod else '' }}"></label>
+    <label class="campo">oppure scrivi<input name="quando" placeholder="tra 18 mesi" title="Per esempio: tra 18 mesi, tra 2 anni, tra 10 giorni"></label>
+  </div>
+  <div class="riga-campi">
+    <label class="campo">Si ripete
+      {% set m_mod = mod.months if mod else 12 %}
+      <select name="months" class="sel-mesi">
+        {% for m, testo in ogni.items() %}<option value="{{ m }}" {{ 'selected' if m_mod == m }}>{{ testo }}</option>{% endfor %}
+        <option value="-1" {{ 'selected' if m_mod not in ogni }}>ogni … mesi (scrivi tu)</option>
+      </select>
+    </label>
+    <label class="campo campo-mesi-n" {{ 'hidden' if m_mod in ogni }}>Ogni quanti mesi<input name="months_n" type="number" min="1" max="240" value="{{ m_mod if m_mod not in ogni else '' }}" placeholder="18"></label>
+  </div>
+  <label class="campo">Avvisami
+    <select name="remind_days">
+      {% for g, testo in [(1, '1 giorno prima'), (7, '1 settimana prima'), (15, '15 giorni prima'), (30, '1 mese prima'), (60, '2 mesi prima'), (90, '3 mesi prima')] %}
+      <option value="{{ g }}" {{ 'selected' if (mod and mod.remind_days == g) or (not mod and g == 30) }}>{{ testo }}</option>{% endfor %}
+    </select>
+  </label>
+  {% if kind == 'manut' and l_rubrica %}
+  <label class="campo">Chi lo fa di solito (dalla rubrica)
+    <select name="contact_id"><option value="">—</option>{% for r in l_rubrica %}<option value="{{ r.id }}" {{ 'selected' if mod and mod.contact_id == r.id }}>{{ r.name }}{% if r.category %} ({{ r.category }}){% endif %}</option>{% endfor %}</select>
+  </label>
+  {% endif %}
+  <label class="campo">Note (facoltative)<input name="notes" maxlength="500" value="{{ mod.notes if mod else '' }}" placeholder="{{ 'Per esempio: modello caldaia, matricola, chi chiamare' if kind == 'manut' else 'Per esempio: targa AB123CD, si paga online sul sito ACI' }}"></label>
+  <button class="btn" type="submit">Salva</button>{% if mod %} <a href="{{ '/manutenzioni' if kind == 'manut' else '/scadenze#ricorrenti' }}">Annulla</a>{% endif %}
+</form>
